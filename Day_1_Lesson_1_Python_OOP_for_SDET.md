@@ -350,33 +350,36 @@ Create two objects:
 
 Call the required methods.
 
-### Starter template
+### Code
 
 ``` python
 class BaseTest:
     framework_name = "PyTest Framework"
 
     def __init__(self, browser):
-        # TODO: store browser
-        pass
+        self.browser = browser
 
     def start_test(self):
-        # TODO: print browser
-        pass
+        print(self.browser)
 
     @classmethod
     def get_framework_name(cls):
-        # TODO: return framework name
-        pass
+        return cls.framework_name
 
     @staticmethod
     def validate_status_code(status_code):
-        # TODO: return True only for 200
-        pass
+        return status_code == 200
 
 
-# TODO: create Chrome and Firefox objects
-# TODO: call methods and print results
+test1 = BaseTest("Chrome")
+test2 = BaseTest("Firefox")
+
+test1.start_test()
+test2.start_test()
+
+print(BaseTest.get_framework_name())
+print(BaseTest.validate_status_code(200))
+print(BaseTest.validate_status_code(404))
 ```
 
 ### Expected behavior
@@ -400,21 +403,21 @@ Try these questions without searching online.
 **Q1. What is the difference between a class and an object?**
 
 A. They are exactly the same\
-B. A class is a blueprint; an object is its instance\
+**B. A class is a blueprint; an object is its instance**\
 C. An object is a blueprint; a class is its instance\
 D. A class only stores variables
 
 **Q2. What is the purpose of `self` in Python?**
 
 A. It creates a class\
-B. It refers to the current object\
+**B. It refers to the current object**\
 C. It is a Python keyword\
 D. It initializes the Python interpreter
 
 **Q3. What does `__init__` do?**
 
 A. Destroys an object\
-B. Initializes an object's attributes\
+**B. Initializes an object's attributes**\
 C. Creates inheritance\
 D. Makes a method private
 
@@ -423,14 +426,14 @@ functionality?**
 
 A. Encapsulation\
 B. Polymorphism\
-C. Inheritance\
+**C. Inheritance**\
 D. Abstraction
 
 **Q5. Which OOP concept allows different classes to implement the same
 method differently?**
 
 A. Encapsulation\
-B. Polymorphism\
+**B. Polymorphism**\
 C. Inheritance\
 D. Abstraction
 
@@ -438,99 +441,40 @@ D. Abstraction
 
 A. Automatically passes `self`\
 B. Automatically passes `cls`\
-C. Defines a method without automatic `self` or `cls`\
+**C. Defines a method without automatic `self` or `cls`**\
 D. Makes a method abstract
 
-### Answer key
-
-Complete the quiz before checking these answers.
-
-```{=html}
-<details>
-```
-```{=html}
-<summary>
-```
-Reveal answers and explanations
-```{=html}
-</summary>
-```
-1.  **B** --- A class defines structure and behavior; an object is an
-    instance of that class.
-2.  **B** --- `self` refers to the instance on which an instance method
-    is called.
-3.  **B** --- `__init__` initializes an object's state.
-4.  **C** --- Inheritance allows a child class to reuse and extend
-    parent functionality.
-5.  **B** --- Polymorphism allows different implementations through a
-    common interface.
-6.  **C** --- A static method does not automatically receive an instance
-    or class argument.
-
-```{=html}
-</details>
-```
 ### Conceptual interview questions
 
 Answer in your own words:
 
 1.  What is the difference between inheritance and polymorphism? Give an
     example from a Selenium automation framework.
+
+    **Answer:** Inheritance allows a child class to reuse and extend
+    functionality from a parent class. For example, a `LoginPage` or
+    `DashboardPage` can inherit common methods such as `open_url()` from
+    `BasePage`. Polymorphism allows classes to implement the same method
+    differently. For example, `ChromePage` and `FirefoxPage` can both
+    provide `open_browser()`, but each implementation starts its own
+    browser.
+
 2.  Why would you use abstraction in an automation framework?
+
+    **Answer:** Abstraction exposes only the essential operations and hides
+    implementation details. In an automation framework, an abstract
+    `BaseValidator` can require every validator to implement `validate()`,
+    while API, UI, and AI validators use different internal logic. This
+    creates a consistent interface and makes it easier to add or replace
+    validator implementations.
+
 3.  What is the difference between `self`, `cls`, and a static method?
 
-------------------------------------------------------------------------
-
-## 7. Lesson 1 pass criteria
-
-You should be able to:
-
--   [ ] Explain classes and objects.
--   [ ] Explain `self` and `__init__`.
--   [ ] Explain all four pillars of OOP with examples.
--   [ ] Distinguish instance, class, and static methods.
--   [ ] Complete the `BaseTest` practical exercise.
--   [ ] Score at least 5 out of 6 in the MCQ assessment.
--   [ ] Answer the three conceptual interview questions clearly.
-
-**Do not move to Lesson 2 (Decorators) until the practical exercise and
-assessment have been reviewed.**
+    **Answer:** `self` refers to the current instance and is used by
+    instance methods to access or change instance data. `cls` refers to the
+    class and is used by class methods to access or change class-level data.
+    A static method receives neither `self` nor `cls`; it behaves like a
+    utility function grouped inside the class and does not depend on instance
+    or class state.
 
 ------------------------------------------------------------------------
-
-## Quick revision sheet
-
-  -----------------------------------------------------------------------
-  Concept                             Remember
-  ----------------------------------- -----------------------------------
-  Class                               Blueprint
-
-  Object                              Instance of a class
-
-  Attribute                           Data stored on a class or object
-
-  Method                              Function defined inside a class
-
-  `self`                              Current instance
-
-  `__init__`                          Object initializer
-
-  Encapsulation                       Bundle data and behavior; control
-                                      access
-
-  Inheritance                         Reuse and extend parent
-                                      functionality
-
-  Polymorphism                        Common interface, different
-                                      behavior
-
-  Abstraction                         Define essential behavior and hide
-                                      implementation details
-
-  `@classmethod`                      Receives `cls`
-
-  `@staticmethod`                     Receives no automatic `self` or
-                                      `cls`
-  -----------------------------------------------------------------------
-
-**End of Lesson 1 -- Python OOP for SDET.**
