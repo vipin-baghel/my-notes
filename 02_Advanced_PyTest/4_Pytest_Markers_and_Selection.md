@@ -1,22 +1,38 @@
-# Day 2 -- Advanced Pytest for SDET 3 / GenAI Quality Engineer
+# 4. Markers and test selection
 
-## Lesson 4: Pytest Markers and Test Selection
+[Previous](3_Pytest_Hooks_and_Reporting.md) · [Day 2 guide](README.md) · [Practice](Practice.md#lesson-4) · [Next](5_Pytest_Plugins.md)
 
-### Learning objectives
+## How would you prove a smoke run included the required tests?
 
-By the end of this lesson, you should be able to:
+A **marker** is a label on a test. The selection expression determines which tests run. Think of smoke as a short list of critical checks and contract as checks of an interface. A test can carry both labels.
 
-- Explain what a marker describes and why it does not automatically select a test.
-- Register markers, catch misspelled labels, and write selector expressions.
-- Mark one parameter row independently of the test function’s other rows.
-- Predict the difference between passed, skipped, deselected, xfailed, and strict xpassed.
-- Audit a fast CI lane against required case IDs, not just a positive pass count.
-- Design a minimal smoke suite that still covers the highest-risk returns paths.
+| What you observe | How to interpret it |
+|---|---|
+| `pytest -m "smoke and contract"` | Select items with both labels. |
+| `pytest -m "contract and not smoke"` | Select contract cases outside the smoke group. |
+| A required case appears as skipped | It was selected but did not execute its normal test body. Investigate why before counting coverage. |
 
-**Prerequisites:** Test functions, fixtures, and Lesson 2 parametrization.  
-**Setup:** Python 3.10+ and pytest. Make separate folders `lab_01` through `lab_05` beneath an empty practice directory. The examples use fictional returns data and run entirely offline. Run commands from the indicated lab so that they use that lab's configuration.
+**Try it yourself**
 
-------------------------------------------------------------------------
+A fix makes a test marked `xfail(strict=True)` pass. What happens?
+
+**Check your reasoning**
+
+It becomes an unexpected pass and fails the run under strict mode. Confirm the fix and review whether the expected-failure marker is still needed.
+
+### A sample interview answer
+
+> I register markers, enable strict marker validation and inspect the collected IDs for the exact selection expression. I compare them with the required list and then check execution outcomes. A green subset only tells me about that subset.
+
+---
+
+## Worked examples
+
+Use `-m` for marker expressions and `-k` for keyword matching. Predict the intersection and union of the labelled tests before looking at the table.
+
+**Prerequisites** — Test functions, fixtures, and Lesson 2 parametrization.
+
+**Setup** — Python 3.10+ and pytest. Make separate folders `lab_01` through `lab_05` beneath an empty practice directory. The examples use fictional returns data and run entirely offline. Run commands from the indicated lab so that they use that lab's configuration.
 
 ## 1. A marker is a label, not a command
 
@@ -41,15 +57,12 @@ Save `test_returns.py` in `lab_01/`:
 ```python
 import pytest
 
-
 def eligible(days, delivered):
     return delivered and 0 <= days <= 30
-
 
 @pytest.mark.smoke
 def test_same_day_is_allowed():
     assert eligible(0, True)
-
 
 def test_cancelled_is_denied():
     assert eligible(12, False) is False
@@ -78,8 +91,6 @@ Run `python -m pytest -q` from `lab_01/`. Expected: **2 passed**. Run `python -m
 
 Temporarily change `@pytest.mark.smoke` to `@pytest.mark.somke`, then run the normal command. Under strict markers this is a collection error, not an ordinary failed assertion. Restore the decorator after trying it. Do not register the misspelled label just to silence the error.
 
-------------------------------------------------------------------------
-
 ## 2. Combine marker expressions and read collection first
 
 In `lab_02/` create `pytest.ini` with all three labels:
@@ -100,17 +111,14 @@ import json
 
 import pytest
 
-
 @pytest.mark.smoke
 @pytest.mark.contract
 def test_same_day_return():
     assert 0 <= 0 <= 30
 
-
 @pytest.mark.contract
 def test_late_order_rejected():
     assert not 0 <= 31 <= 30
-
 
 @pytest.mark.integration
 def test_receipt_round_trip(tmp_path):
@@ -149,8 +157,6 @@ python -m pytest -q -k "receipt"
 
 What happens to the receipt test under `-m "not smoke"`? It is selected along with the late-order case; neither carries smoke. It is not “unmarked only.” What does a `--collect-only` result verify? Presence in the selected collection, not successful execution.
 
-------------------------------------------------------------------------
-
 ## 3. Mark exactly one parameter row
 
 Copy the `lab_02` configuration into `lab_03/`. Save this as `test_policy_rows.py`:
@@ -158,10 +164,8 @@ Copy the `lab_02` configuration into `lab_03/`. Save this as `test_policy_rows.p
 ```python
 import pytest
 
-
 def eligible(days, delivered):
     return delivered and 0 <= days <= 30
-
 
 @pytest.mark.contract
 @pytest.mark.parametrize(
@@ -196,8 +200,6 @@ Run `python -m pytest -q -m "contract and not smoke"`. Expected: **3 passed, 1 d
 
 If you move `smoke` from the day-30 row to the test function, how many cases enter smoke? All four. If you just remove it, none enter smoke. An unchanged function name doesn't guarantee an unchanged suite.
 
-------------------------------------------------------------------------
-
 ## 4. Skip, known failure, and unexpected success
 
 In `lab_04/`, add this as `test_outcomes.py`. The defect and feature names are synthetic.
@@ -207,20 +209,16 @@ import pytest
 
 VOICE_STUB_READY = False
 
-
 def returned_status():
     return "queued"
-
 
 @pytest.mark.skipif(not VOICE_STUB_READY, reason="optional voice stub is absent")
 def test_optional_voice_playback():
     raise AssertionError("this skipped body must not run")
 
-
 @pytest.mark.xfail(strict=True, reason="TRAIN-42: status mapping not updated")
 def test_tracked_status_mapping_defect():
     assert returned_status() == "received"
-
 
 def test_day_31_is_ineligible():
     assert (0 <= 31 <= 30) is False
@@ -239,8 +237,6 @@ Run `python -m pytest -q -ra`. Expected: **1 passed, 1 skipped, 1 xfailed**. The
 
 An optional driver can be skipped with a specific reason. A must-pass case should not silently skip whenever an environment breaks. A known issue mark should have a traceable ID, owner, and reason to remove it; if the case starts passing, investigate if the defect is fixed or the test is no longer checking it. Using `xfail` for a correct rejection is an incorrect oracle, not useful documentation.
 
-------------------------------------------------------------------------
-
 ## 5. Deeper case: protect a smoke manifest from false green
 
 Suppose both `same-day` and `last-day` are required. A teammate removes the last-day marker: the overall suite can still pass and the smoke lane still has one successful test. To prove readiness, compare required IDs with verified **passed** results. In `lab_05/` create `audit_demo.py` and run `python audit_demo.py`.
@@ -253,13 +249,11 @@ REQUIRED = {
     "test_policy.py::test_boundary[last-day]",
 }
 
-
 def missing_smoke_evidence(required, rows):
     records = Counter(case_id for case_id, _ in rows)
     passes = {case_id for case_id, outcome in rows if outcome == "passed"}
     return sorted(case_id for case_id in required
                   if case_id not in passes or records[case_id] != 1)
-
 
 same_day = "test_policy.py::test_same_day"
 last_day = "test_policy.py::test_boundary[last-day]"
@@ -271,130 +265,11 @@ assert missing_smoke_evidence(REQUIRED, [
 print("Smoke audit detected missing, skipped, and complete evidence correctly.")
 ```
 
-Expected: that printed sentence and no assertion errors. In this fixture, each row is a normalized, verified **whole-case result**, not a setup/call/teardown event. A real integration should produce each result only after considering any teardown errors, join it to the exact run, and validate all relevant shards. Don't collapse records into a dict first; conflicting or duplicate rows can overwrite the evidence you need. A JUnit artifact or a `--collect-only` listing is not proof that a case passed.
+Expect the printed sentence and no assertion errors. Each input row here describes a complete case. In a real run, combine setup, call and teardown results first. Match them to the run and include all parallel workers.
+
+Check for duplicate rows before building a dictionary. Otherwise the second result could replace the first. A collection listing tells you what was selected. You still need execution results.
 
 **SDET application:** Put two or three fast cases on a pull request with a declared smoke manifest. Keep deeper contract variants and a separate integration lane. Review the exact affected critical IDs when a refactor changes marker metadata. For a GenAI workflow, a required false-success case remains required even when broader optional evaluation is slower.
-
-------------------------------------------------------------------------
-
-## 6. Practical exercise: Design three lanes
-
-Build `returns_lanes/pytest.ini`, `returns_lanes/test_routes.py` and `returns_lanes/audit.py`. Start from the prompts below; this is intentionally incomplete.
-
-### Starter template
-
-```python
-# test_routes.py
-import pytest
-
-
-def return_status(order_id, snapshot):
-    # TODO: return the verified status or "UNAVAILABLE" for an unknown ID.
-    raise NotImplementedError
-
-
-@pytest.mark.contract
-@pytest.mark.parametrize("order_id,expected", [
-    # TODO: add readable row IDs.
-    # TODO: one smoke row should exercise a missing order honestly.
-    ("R-421", "RECEIVED"),
-    ("R-999", "UNAVAILABLE"),
-])
-def test_lookup_contract(order_id, expected):
-    # TODO: assert against a synthetic snapshot; no network calls.
-    raise NotImplementedError
-
-
-# TODO: add a fast correction case, another contract case,
-# an integration-shaped tmp_path case, and one conditional optional skip.
-```
-
-### Expected behavior
-
-- At least six collected examples, useful overlap, and two different parameter-row marks.
-- Three documented lane selectors: fast smoke, policy contract, and wider local integration. Register names and enable strict markers.
-- Show a collection listing for each selector and a run distinguishing passed, skipped, and deselected. Explain why a correct denied/unknown order case is not xfail.
-- Declare exact required smoke IDs. Remove one required mark in a scratch copy and show why the audit blocks even if remaining tests pass.
-- Submit the expected manifest and commands; don't depend on a live provider or a real account.
-
-------------------------------------------------------------------------
-
-## 7. Interview assessment
-
-Answer first; check your working against the key.
-
-### Multiple-choice questions
-
-**Q1. Does adding `@pytest.mark.smoke` make a default run select only smoke tests?**
-
-A. Yes, in every suite  
-B. Yes, unless there are fixtures  
-C. No, a selector or plugin policy must use that marker  
-D. No, because markers are always removed before collection
-
-**Q2. Which tool explicitly selects marker expressions?**
-
-A. `-m`  
-B. `-k`  
-C. `-s`  
-D. `--collect-only`
-
-**Q3. What should catch `@pytest.mark.somke` when only `smoke` is registered?**
-
-A. A fixture factory  
-B. `--strict-markers`  
-C. `tmp_path`  
-D. A terminal print statement
-
-**Q4. How do you make only the day-30 parameter row smoke?**
-
-A. Put `smoke` on the function  
-B. Rename that row to `smoke` only  
-C. Select it using a new fixture name  
-D. Add `marks=pytest.mark.smoke` to its `pytest.param`
-
-**Q5. A strict xfail case unexpectedly passes. What does pytest do?**
-
-A. Reports a failing result for the unexpected pass  
-B. Counts it as a deselected case  
-C. Deletes the marker  
-D. Decides the defect is fixed and closes its issue
-
-**Q6. One required case is missing, but the selected cases all pass. Is the smoke lane verified?**
-
-A. Yes, any pass is enough  
-B. Yes, if there is a JUnit file  
-C. No, required execution evidence is incomplete  
-D. No, because a smoke lane must always run the full regression suite
-
-### Answer key
-
-1. **C.** Metadata does not impose selection by itself.
-2. **A.** `-m` evaluates requested marker labels and their Boolean relationships.
-3. **B.** Strict marker registration catches unknown labels during collection.
-4. **D.** Put the mark on the specific row, independent of function labels.
-5. **A.** Strict xpass demands review; it doesn't automatically explain why the expectation changed.
-6. **C.** A green subset does not prove each required case ran and passed.
-
-### Conceptual interview questions
-
-1. Design a quick smoke lane and wider regression for returns across UI and API. Which business risks earn a smoke slot and why?
-2. Explain how a skipped conditional case is different from a deselected test and how you would report both in CI.
-3. A policy test disappeared from smoke after a refactor. Walk through how you'd prove the omission and repair both selection and evidence.
-
-------------------------------------------------------------------------
-
-## 8. Lesson 4 pass criteria
-
-- [ ] Register three useful marks and demonstrate strict typo detection in a scratch copy.
-- [ ] Correctly predict three Boolean selections and one row-specific mark.
-- [ ] Distinguish skip, deselection, xfail, strict xpass, and a plain expected rejection.
-- [ ] Show a passing selection that is nevertheless rejected by your required-case audit.
-- [ ] Score at least **5 out of 6** and explain the three interview answers.
-
-**Submit:** your configuration, tests, audit, lane commands with expected outputs, and the three interview responses. Review before continuing to Lesson 5.
-
-------------------------------------------------------------------------
 
 ## Quick revision sheet
 
@@ -410,6 +285,9 @@ D. No, because a smoke lane must always run the full regression suite
 | `xfail(strict=True)` | Track a known failing case; unexpected pass fails the run |
 | Required manifest | Match verified results to every critical case ID |
 
-**End of Lesson 4 -- Pytest Markers and Selection.**  
 References: [pytest marker guide](https://docs.pytest.org/en/stable/how-to/mark.html), [pytest marker selection examples](https://docs.pytest.org/en/stable/example/markers.html).
+
+[Open the assignment and quiz](Practice.md#lesson-4)
+
+[Previous](3_Pytest_Hooks_and_Reporting.md) · [Day 2 guide](README.md) · [Practice](Practice.md#lesson-4) · [Next](5_Pytest_Plugins.md)
 

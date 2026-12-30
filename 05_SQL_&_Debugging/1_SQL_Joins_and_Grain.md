@@ -1,15 +1,38 @@
-# Day 5 -- SQL and Debugging for SDET 3 / GenAI Quality Engineer
+# 1. SQL joins and row counts
 
-## Lesson 1: SQL Joins and Grain
+[Previous](../04_API_Automation/5_Negative_Functional_API_Testing.md) · [Day 5 guide](README.md) · [Practice](Practice.md#lesson-1) · [Next](2_SQL_Subqueries_and_Aggregates.md)
 
-### Learning objectives
+## Why can three refund records belong to only two orders?
 
-By the end you should be able to predict rows from inner and left joins, name the grain before writing a query, distinguish a real duplicate from ordinary one-to-many output, and test coverage without dropping empty or pending orders. You will also catch a total inflated by joining two independently repeating tables.
+**Grain** means what one row represents. In this fixture O1 has two refunds, O2 has one pending refund and O3 has none. A query that returns one row per matching pair answers a different question from a list of orders.
 
-**Prerequisite:** Day 1 dictionaries and counting; basic SQL `SELECT`.  
-**Setup:** Python 3.10+ and built-in SQLite. Use a new practice folder. Everything uses a fresh in-memory database; no file or real service is modified. Save the fixture once and each example separately. The output blocks are transcripts, not code.
+| What you observe | How to interpret it |
+|---|---|
+| An inner join returns O1 twice and O2 once | Three order-refund pairs represent two orders with a refund record. |
+| A left join adds O3 with empty refund fields | The fourth row keeps the unmatched order. Its refund ID is NULL. |
+| For O3, `COUNT(*)` gives 1 while `COUNT(r.id)` gives 0 | The first counts the output row. The second counts non-null refund IDs. |
 
-------------------------------------------------------------------------
+**Try it yourself**
+
+O1 has two refunds of 400 and two order lines. What happens if you join both detail tables directly to O1?
+
+**Check your reasoning**
+
+Each refund pairs with each line. Four rows produce an inflated sum of 1,600. The real sum is 800. Summing distinct amounts would give 400 because both legitimate refunds have the same amount. Aggregate each detail table by order first.
+
+### A sample interview answer
+
+> I state the required grain before writing SQL. I check which keys are unique, count matches on each side and inspect one order by hand. If two child tables repeat, I aggregate them separately before joining and validate an order with no children.
+
+---
+
+## Worked examples
+
+Create `joins_fixture.py` first. All five scripts import it. Draw a row for every matching pair and add one row for an unmatched parent in the left join.
+
+**Prerequisites** — Day 1 dictionaries and counting; basic SQL `SELECT`.
+
+**Setup** — Python 3.10+ and built-in SQLite. Use a new practice folder. Everything uses a fresh in-memory database; no file or real service is modified. Save the fixture once and each example separately. The output blocks are transcripts, not code.
 
 ## 1. What does one row mean?
 
@@ -23,7 +46,6 @@ Save as `joins_fixture.py`. O1 has two settled attempts, each worth 400 minor un
 
 ```python
 import sqlite3
-
 
 def make_db():
     db = sqlite3.connect(":memory:")
@@ -56,8 +78,6 @@ def make_db():
 ```
 
 The function returns a new database connection every time. SQLite enforces the foreign keys on this connection because the fixture explicitly enables them. It is impossible to add a refund pointing to a missing order through this fixture without changing the contract or disabling enforcement. A missing *child* such as O3 is allowed; foreign keys don't require every order to have a refund. Treat money as integer minor units throughout this exercise.
-
-------------------------------------------------------------------------
 
 ## 2. Inner joins: see the difference between orders and pairs
 
@@ -95,8 +115,6 @@ Distinct order count: 2
 **Pause and predict:** If a third O1 attempt is added, what changes? Pair count becomes four and distinct order count remains two. A test that conflates them will announce an additional order when it only observed an extra attempt.
 
 When the requirement really says “orders that have at least one refund,” you can project unique order IDs or use `EXISTS` (next lesson). But be careful with `DISTINCT`: it changes the visible result, not the underlying data. If your audit is looking for accidental duplicates, don't erase them before inspecting the relevant IDs.
-
-------------------------------------------------------------------------
 
 ## 3. Left joins: keep the orders with no match
 
@@ -164,8 +182,6 @@ WHERE: [('O1', 'R1'), ('O1', 'R2')]
 In the first query, the status condition determines which rows **match**. O2 has an attempt, but none qualify, so O2 gets a padded row just like O3. In the second, the left join first finds R3 for O2 and supplies a null-padded row for O3. `WHERE` then filters those output rows: pending isn't settled, and comparing `NULL` to `'settled'` evaluates to unknown, not true. This is why “include all orders, showing settled matches when present” and “only list settled attempts” are different queries.
 
 **Pause and predict:** Would `WHERE r.status = 'settled' OR r.id IS NULL` fix the all-orders report? No. It retains O3's padded row, but O2 actually joined to R3 and never got a padded row. The status belongs in `ON` for this report.
-
-------------------------------------------------------------------------
 
 ## 4. Count child rows, and handle two repeating sides
 
@@ -241,118 +257,11 @@ Pairs, inflated sum, distinct-amount sum: (4, 1600, 400)
 Order, actual sum, line count: [('O1', 800, 2), ('O2', 0, 0), ('O3', 0, 0)]
 ```
 
-O1 has two refunds and two lines. Each refund pairs with both lines, so counting or summing raw refund values duplicates them. `SUM(DISTINCT amount)` is also wrong: two legitimate refunds each have amount 400. It deduplicates the amount, not the refund. Instead, the two named queries inside `WITH` (common table expressions) group each child table **before** joining. Each side now has at most one output row per order. `COALESCE` substitutes zero for missing total rows because that is this report's explicit convention.
+There are two separate 400 refunds. Joining each to two lines counts each twice. `SUM(DISTINCT amount)` makes the opposite mistake by counting the value 400 only once.
+
+Read each named query inside `WITH` separately. Each common table expression produces at most one row per order before the join. `COALESCE` turns a missing total into zero because this report explicitly requires that convention.
 
 In a real schema, check whether keys span an account/site and a business ID. Joining on an ID that is unique only per tenant can pair unrelated rows incorrectly. Use the complete key and confirm expected uniqueness with fixture controls that contain repeated IDs across those legitimate scopes.
-
-------------------------------------------------------------------------
-
-## 5. Practical exercise: Verify the returns dashboard
-
-Build `practice_joins.py` using `joins_fixture.py`. The expected report grain is one row per order. Include orders with zero matching records.
-
-### Starter template
-
-```python
-from contextlib import closing
-from joins_fixture import make_db
-
-dashboard_sql = """
-    -- TODO: Return order ID, total attempts, settled attempts, and line count.
-    -- TODO: Aggregate independent child detail without double-counting it.
-    -- TODO: Preserve all orders and apply the documented zeros.
-"""
-
-missing_attempts_sql = """
-    -- TODO: List order IDs with no refund attempt at all.
-    -- TODO: Use the required child ID, not nullable provider_ref.
-"""
-
-# TODO: execute both queries in a closing(make_db()) block.
-# TODO: assert exact rows, not only the total number of orders.
-# TODO: add one child row in a fresh local fixture and predict which values change.
-```
-
-### Expected behavior
-
-Your first query yields the rows `[('O1', 2, 2, 2), ('O2', 1, 0, 0), ('O3', 0, 0, 0)]` in order ID order. Your no-attempt query returns only `[('O3',)]`. In a fresh database, insert a pending row for O3 and show that O3's attempt count increases, its settled count stays zero, and it disappears from the no-attempt list. Submit both query texts, exact expected/actual rows, and a short prediction you checked.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. What does one row of the first inner join represent?**
-
-A. One distinct order  
-B. One matched order/refund pair  
-C. One settled refund only  
-D. One order even when no attempt exists
-
-**Q2. Which condition identifies a null-extended row in the all-attempt left join?**
-
-A. `r.provider_ref IS NULL`  
-B. `r.id = NULL`  
-C. `r.id IS NULL`  
-D. `o.id IS NULL`
-
-**Q3. Where does the settled filter go to preserve all orders?**
-
-A. In the matching `ON` predicate  
-B. In `WHERE` after an all-attempt join  
-C. Into `ORDER BY`  
-D. It is sufficient to remove `ORDER BY`
-
-**Q4. What does `COUNT(r.id)` return for a padded no-match row?**
-
-A. One  
-B. Two  
-C. Null  
-D. Zero
-
-**Q5. Why is `SUM(DISTINCT amount_minor)` not a safe fanout fix?**
-
-A. SQLite doesn't support it  
-B. Legitimate different refunds may have the same amount  
-C. It always counts every value twice  
-D. It only works on strings
-
-**Q6. Without `ORDER BY`, what can a test assume about the order in which SQL returns rows?**
-
-A. It always follows insertion order  
-B. It always follows ID order  
-C. No guaranteed ordering  
-D. It always follows the right input table
-
-### Answer key
-
-1. **B.** Each qualifying child produces its own pair with the parent.
-2. **C.** A real child row has a non-null ID; its optional fields can still be empty.
-3. **A.** It changes which right rows qualify without filtering out the preserved left side.
-4. **D.** `COUNT(column)` excludes nulls. `COUNT(*)` counts the padded row.
-5. **B.** Amount is a value, not the identity of a refund.
-6. **C.** Sort explicitly for comparisons that assert an order.
-
-### Conceptual interview questions
-
-1. A UI total doubles after the query adds product details. How do you identify the grain at each step and verify the repair?
-2. Describe a case where moving a filter from `ON` to `WHERE` changes your coverage. Which fixture rows would prove the difference?
-3. How would you prove zero attempts are genuine instead of missing references on records that do exist?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 1 pass criteria
-
-- [ ] Predict inner and left join rows before running the code.
-- [ ] Explain a padded row versus a real row with a nullable detail field.
-- [ ] Show why order counts and refund counts require different expressions.
-- [ ] Complete the dashboard and prove a controlled fixture change is detected.
-- [ ] Score **at least 5 of 6** and answer all three interview questions.
-
-**Submit:** Your practice file, observed transcripts, grain explanation, and interview answers.
-
-------------------------------------------------------------------------
 
 ## Quick revision sheet
 
@@ -366,7 +275,9 @@ D. It always follows the right input table
 | Fanout | Separate one-to-many joins can multiply values |
 | Pre-aggregation | Combine each detail set to the intended grain first |
 
-**End of Lesson 1 -- SQL Joins and Grain.**
-
 Reference: [SQLite SELECT and join processing](https://www.sqlite.org/lang_select.html).
+
+[Open the assignment and quiz](Practice.md#lesson-1)
+
+[Previous](../04_API_Automation/5_Negative_Functional_API_Testing.md) · [Day 5 guide](README.md) · [Practice](Practice.md#lesson-1) · [Next](2_SQL_Subqueries_and_Aggregates.md)
 

@@ -1,20 +1,38 @@
-# Day 4 -- API Automation for SDET 3 / GenAI Quality Engineer
+# 2. Python Requests
 
-## Lesson 2: Python Requests
+[Previous](1_REST_API_Contracts.md) · [Day 4 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Authentication_and_Role_Coverage.md)
 
-### Learning objectives
+## How do you tell a 404 response from a request that timed out?
 
-By the end of this lesson, you should be able to:
+**Requests** is a Python library for sending HTTP requests. An HTTP error response gives you a status and possibly a structured body. A timeout can leave you without any response to inspect. Those need different assertions.
 
-- Prepare a GET request with query parameters and a POST request with a JSON body.
-- Explain what a Session keeps, and give it a clear test lifecycle.
-- Inspect the status, headers and JSON body without losing a documented error response.
-- Distinguish timeouts, connection problems and malformed JSON from HTTP error responses.
-- Add explicit connect and read timeouts and explain why they are not a whole-workflow deadline.
-- Write a small testable returns client with a transport stub and exact output assertions.
+| What you observe | How to interpret it |
+|---|---|
+| The filter contains a space | Pass it using `params=`. Inspect the prepared URL and decoded query value. |
+| The service returns a documented 404 | Inspect the status and stable error code. This can be the correct result for a missing order. |
+| The client raises `requests.Timeout` | Handle it as a transport problem. The outcome of a write may still be unknown. |
 
-**Prerequisite:** Day 4 Lesson 1 HTTP contracts; Day 1 dictionaries and exceptions.  
-**Setup:** Python 3.10+ with Requests installed in your practice environment. None of the exercises uses an account, credentials or external API. The second example opens a temporary server on loopback; the first and third do not open any connection.
+**Try it yourself**
+
+Why can `if response:` hide evidence when the server returns 404?
+
+**Check your reasoning**
+
+A Requests response with an error status can evaluate as false. Use `response is not None` to check existence, then assert the status explicitly.
+
+### A sample interview answer
+
+> I keep URL construction, timeouts and session handling in a small client. Tests assert the exact status and business fields, including expected errors. I distinguish transport exceptions from actual responses so I never treat a timeout as a business denial.
+
+---
+
+## Worked examples
+
+First prepare a request without sending it. Then use the loopback server to inspect a real response. The last example simulates failures without relying on an unreliable network.
+
+**Prerequisites** — Day 4 Lesson 1 HTTP contracts; Day 1 dictionaries and exceptions.
+
+**Setup** — Python 3.10+ with Requests installed in your practice environment. None of the exercises uses an account, credentials or external API. The second example opens a temporary server on loopback; the first and third do not open any connection.
 
 ```bash
 python -m pip install requests
@@ -22,8 +40,6 @@ python -c "import requests; print(requests.__version__)"
 ```
 
 Save each example in the named file. Don't copy the output transcript into the source.
-
-------------------------------------------------------------------------
 
 ## 1. What does a Requests client do?
 
@@ -39,8 +55,6 @@ Requests separates three inputs:
 
 A path segment and a query parameter are not interchangeable. Always follow route design: `/orders/ORD-101` and `/orders?id=ORD-101` can be entirely different endpoints. Avoid building query text by concatenating values; quotes, punctuation and spaces may change the encoded URL. Use `params` and assert what a parsed query means. Use `json` for a declared JSON request body rather than manually claiming that form data is JSON.
 
-------------------------------------------------------------------------
-
 ## 2. Prepare your first request without sending it
 
 Save as `01_prepare_requests.py`. The fake domain and ordinary request values never leave your process: `prepare_request` builds a prepared request, and the program never sends it.
@@ -50,7 +64,6 @@ import json
 from urllib.parse import parse_qs, urlsplit
 
 import requests
-
 
 with requests.Session() as session:
     session.headers["Accept"] = "application/json"
@@ -95,11 +108,11 @@ POST application/json: ORD-101
 
 If you replace `json={"reason": "wrong size"}` with `data={"reason": "wrong size"}`, will the outgoing body still be JSON? No: the dict is treated as form data. Check the prepared request's media type and shape before blaming a server for rejecting the input.
 
-------------------------------------------------------------------------
-
 ## 3. Use a Session to inspect responses, not just submit requests
 
-A session is useful for benign defaults and connection reuse. It is not the same thing as isolation. A session may retain a response cookie, and tests mutating shared headers or response state can affect one another. Prefer a fresh session per test or per identity when sharing would change the result. For immutable defaults, set them when creating the session. Use a context manager or a fixture with cleanup. On an approved real HTTPS service you'd keep certificate verification enabled; using plain HTTP here is local-only.
+A Session can reuse connections, headers and cookies. If a login sets a cookie in test A, a shared session may make test B look signed in. Use a separate session per identity or per test when that matters.
+
+Set defaults at creation and close the session using a context manager or fixture cleanup. The lab uses HTTP only on loopback. Keep certificate verification enabled for HTTPS.
 
 ### 3.1 Choose assertions in order
 
@@ -119,7 +132,6 @@ from threading import Thread
 from urllib.parse import parse_qs, urlsplit
 
 import requests
-
 
 class OrdersHandler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -144,7 +156,6 @@ class OrdersHandler(BaseHTTPRequestHandler):
 
     def log_message(self, *_args):
         pass
-
 
 with ThreadingHTTPServer(("127.0.0.1", 0), OrdersHandler) as server:
     worker = Thread(target=server.serve_forever, daemon=True)
@@ -196,9 +207,6 @@ Run `python 02_session_lookup.py`. Expected:
 
 What if you replace the first `assert found.status_code == 200` with just `found.json()`? A JSON-formatted error or wrong record might decode successfully. Parsing is evidence of syntax, not status or correctness.
 
-------------------------------------------------------------------------
-
-
 ## 4. Separate HTTP responses from transport failures
 
 Requests normally returns a response object for HTTP statuses, including 4xx and 5xx. In a success-only operation, a deliberately placed `raise_for_status()` can turn a 4xx or 5xx into an `HTTPError`. It does not enforce an exact status code or verify application state. A test for an ordinary documented error often needs the original response to assert its business code. Don't discard its body or merge transport and HTTP in the same exception report.
@@ -223,10 +231,8 @@ Save as `03_predictable_client.py`.
 ```python
 import requests
 
-
 class OrderTransportError(RuntimeError):
     pass
-
 
 class OrdersClient:
     def __init__(self, session, base_url):
@@ -246,7 +252,6 @@ class OrdersClient:
         except requests.exceptions.ConnectionError as cause:
             raise OrderTransportError("could not connect to order service") from cause
 
-
 class StubSession:
     def __init__(self, outcome):
         self.outcome = outcome
@@ -257,7 +262,6 @@ class StubSession:
         if isinstance(self.outcome, Exception):
             raise self.outcome
         return self.outcome
-
 
 synthetic_404 = {"status": 404, "error": "ORDER_NOT_FOUND"}
 session = StubSession(synthetic_404)
@@ -306,132 +310,6 @@ could not connect to order service
 
 If a read transiently fails, a documented, authorized policy might allow a limited retry. Make attempts, final result and deadline observable. A write that times out might already have succeeded; use an operation-status contract or documented idempotency mechanism when available. When you cannot confirm what happened, report it as unknown instead of resending the same mutation by default. More attempts should not turn missing evidence into “passed.”
 
-------------------------------------------------------------------------
-
-## 5. Practical exercise: write a filtered order-list wrapper
-
-Work in `requests_practice.py`. Use a recording stub like the one above, with requests retained in its calls list. Nothing should contact a real API. The client lists synthetic orders by `status` and `region` and returns the original documented HTTP response. Distinguish transport failures and preserve the original exception. No retry is required.
-
-### Starter template
-
-```python
-import requests
-
-
-class ListTransportError(RuntimeError):
-    pass
-
-
-def list_orders(session, base_url, status, region):
-    # TODO: GET /orders with query params and timeout=(1, 2).
-    # TODO: disable redirects so the first response can be asserted.
-    # TODO: translate Timeout and ConnectionError, preserving their causes.
-    raise NotImplementedError
-
-
-class RecordingSession:
-    def __init__(self, outcome):
-        self.outcome = outcome
-        self.calls = []
-
-    def get(self, url, **options):
-        # TODO: record the exact call; raise exception or return the outcome.
-        raise NotImplementedError
-
-
-# TODO: prove route/query/timeout/redirect settings.
-# TODO: retain a synthetic 404 and separate timeout from connection failure.
-# TODO: confirm the timeout records only one attempt.
-```
-
-### Expected behavior
-
-- Calling with `"delivered"` and `"North East"` records a GET to `/orders` and the two expected `params` entries. The space stays part of the value.
-- The recorded timeout is `(1, 2)` and redirects are disabled.
-- Synthetic 200 and 404 are returned unchanged and asserted separately.
-- A simulated read timeout raises `ListTransportError` with the original `ReadTimeout` and one recorded request. A different connection error gives a separate explanation and preserves its own cause.
-- Run `python requests_practice.py`. Completed assertions end without a traceback and do not contact the fake domain. Print a success line only after all of the above checks.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-Attempt these before reading the key.
-
-### Multiple-choice questions
-
-**Q1. Which keyword supplies properly encoded URL query arguments?**
-
-A. `params`  
-B. `json`  
-C. `headers`  
-D. `timeout`
-
-**Q2. What does `Session.prepare_request(...)` do in Example 1?**
-
-A. Sends a live GET  
-B. Applies relevant session state to a prepared request without sending it  
-C. Waits for the server to issue a cookie  
-D. Converts all body formats to JSON
-
-**Q3. When can you assert a negative response's status and error code directly?**
-
-A. Never, because Requests discards 4xx bodies  
-B. Only by disabling exceptions globally  
-C. When the HTTP response is received and the client preserves it  
-D. Any timeout automatically provides the status
-
-**Q4. What does `timeout=(1, 2)` mean?**
-
-A. A one-second connect limit and a two-second read limit  
-B. Exactly three seconds from start to finish  
-C. One retry followed by two retries  
-D. Two seconds to finish all workflow attempts
-
-**Q5. What if a legitimate response is 204 with no bytes?**
-
-A. `.json()` must produce an empty dict  
-B. The endpoint is broken if JSON decoding fails  
-C. Assert no content; do not decode JSON  
-D. The next retry will provide the missing body
-
-**Q6. Why inject a recording stub for the timeout case?**
-
-A. It confirms the actual endpoint was down  
-B. It checks arguments and failure handling without real networking  
-C. It confirms a request reached the backend  
-D. It forces you to wait for a real timeout
-
-### Answer key
-
-1. **A.** Params encodes query arguments; JSON supplies a request body.
-2. **B.** Preparation is not transmission.
-3. **C.** A documented 404 can be the expected protocol outcome.
-4. **A.** Neither limit is the complete end-to-end deadline.
-5. **C.** An intentionally empty 204 is not invalid API behavior.
-6. **B.** The stub controls observations without a live network.
-
-### Conceptual interview questions
-
-1. Sketch where you would own and close Sessions in a pytest suite with separate identities. Which state can persist, and how would you detect it leaking between tests?
-2. Contrast a 503 response, a connection failure, and malformed JSON under a 200. What evidence would you report for each and why?
-3. A creation request times out. Explain why a generic retry wrapper is risky, how you would check outcome, and what a recording stub can and cannot verify.
-
-------------------------------------------------------------------------
-
-## 7. Lesson 2 pass criteria
-
-- [ ] Explain `params`, `json`, `data` and Session ownership.
-- [ ] Predict the prepared URL or body and check exact shape.
-- [ ] Preserve and assert a documented 404; handle 204 separately.
-- [ ] Explain connect/read limits and how a workflow deadline differs.
-- [ ] Complete the independent wrapper with deterministic transport tests.
-- [ ] Score at least **5 out of 6** on the MCQs and answer all three interview questions.
-
-**Submit:** your exercise file, assertion outcomes, and open-question answers. Review before Lesson 3: API Authentication.
-
-------------------------------------------------------------------------
-
 ## Quick revision sheet
 
 | Concept | Remember |
@@ -445,7 +323,9 @@ D. It forces you to wait for a real timeout
 | Recording stub | Inspect calls and classify failures without real I/O |
 | Write retry | A missing response does not prove no effect occurred |
 
-**End of Lesson 2 -- Python Requests for SDET.**
-
 References: [Requests Quickstart](https://requests.readthedocs.io/en/stable/user/quickstart/) · [Requests Advanced Usage](https://requests.readthedocs.io/en/stable/user/advanced/).
+
+[Open the assignment and quiz](Practice.md#lesson-2)
+
+[Previous](1_REST_API_Contracts.md) · [Day 4 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Authentication_and_Role_Coverage.md)
 

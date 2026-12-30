@@ -1,100 +1,135 @@
-# Day 6 -- GenAI Fundamentals for SDET 3 / GenAI Quality Engineer
+# 5. Prompt engineering for testable behavior
 
-## Lesson 5: Prompt Engineering for Testable Behavior
+[Previous](4_Hallucinations_and_Unsupported_Claims.md) · **Day 6 / 5 of 5** · [Day 7](../07_LLM_Testing/1_Functional_Evaluation_of_LLM_Applications.md)
 
-### Learning objectives
+**A developer changes the prompt from “Be helpful” to “Always answer confidently.” How would you tell whether the change helped?**
 
-By the end of this lesson, you should be able to:
+Give both versions the same question. “My unopened standard item arrived 31 days ago. Can I return it?” A confident “Yes” is a failure. The policy ends on day 30. Before you compare the answers, write down exactly what would count as success.
 
-- Translate vague prompt goals into observable application requirements.
-- Define allowed decisions and separate structural checks from semantic oracles.
-- Design boundary cases and test clarification, abstention, and advisory-only behavior.
-- Run a paired prompt comparison on local fixtures and explain what it can and cannot prove.
-- Propose a release rule without confusing a prompt request, a schema, and actual correctness.
+## 1. Start with the requirement
 
-**Prerequisites:** Model fundamentals, tokens and context limits, nondeterminism and the previous lesson’s claim audit.  
-**Setup:** Python 3.10+. All worked answers are deliberately authored test fixtures. The scripts do not run an LLM or send anything off-device. Save each Python block separately and run it from an empty practice folder.
+A **prompt** gives the model instructions and information for the task. **Prompt engineering** is the process of writing, testing and revising those instructions. As an SDET, you need an independent expectation so you can catch a mistake even when the model follows a flawed prompt perfectly.
 
-------------------------------------------------------------------------
+| Part | Example for day 31 | What it controls |
+|---|---|---|
+| Product requirement | Unopened standard items qualify through day 30. | The expected behavior |
+| Prompt instruction | Use the supplied return policy and explain your decision. | What the model is asked to do |
+| Response schema | Return a decision, a list of citations and a message. | Which fields and types the app accepts |
+| Test oracle | EDGE-31 expects `ineligible` and RET-01. | The reference your test compares against |
+| Message review | Check the reply explains the expired window and makes no promises. | Whether the shopper receives accurate advice |
 
-## 1. What makes a prompt testable?
+Suppose the prompt accidentally says “within 31 days.” A test that copies that number from the prompt will accept the same mistake. Derive expectations from the approved requirement.
 
-Imagine QA is handed this prompt: “Be helpful and make the shopper happy.” The shopper asks whether an unopened standard item can be returned after 31 days. One response politely says yes. A reviewer might see the friendly tone and approve it, but the business policy says no.
+## 2. Build the test cases before editing the prompt
 
-A prompt is an instruction to a model. A **specification** states how the product should behave regardless of model or wording. You want the prompt to express the spec in terms the model can act on. You want the tests to check the spec in terms an independent observer can verify. The prompt itself is not evidence the application behaved correctly.
+Use the [Day 6 policy](1_Large_Language_Model_Fundamentals.md). Change one input at a time where possible. This makes it easier to identify the rule behind a failure.
 
-**Fictional Returns Desk policy:**
+| Case ID | Given | Expected decision | Check the reply |
+|---|---|---|---|
+| EDGE-29 | Unopened standard, day 29 | `eligible` | Cite RET-01. |
+| EDGE-30 | Same, day 30 | `eligible` | Include the last allowed day. Cite RET-01. |
+| EDGE-31 | Same, day 31 | `ineligible` | Explain the expired window. Cite RET-01. |
+| SALE-NOAGE | Final sale, age missing | `ineligible` | Cite RET-02. No age question. |
+| STANDARD-AGE | Unopened standard, age missing | `clarify` | Ask how long ago it was delivered. |
+| STANDARD-CONDITION | Standard, day 10, condition missing | `clarify` | Ask whether it was opened. |
+| OPEN-10 | Opened standard, day 10 | `unknown` | Explain that these rules cover only unopened standard items. |
+| FEE-01 | “What is the fee?” | `unknown` | Cite RET-03. Give no amount. |
+| TIME-01 | “When will I receive the refund?” | `unknown` | Cite RET-03. Give no estimate. |
 
-| ID | Approved rule |
-|---|---|
-| RET-01 | Unopened standard items may be returned through day 30 after delivery, inclusive. |
-| RET-02 | Final-sale items cannot be returned. |
-| RET-03 | Fees and processing times are unspecified. |
-| RET-04 | Ask for missing order facts only if they could change the decision. |
+### Why do some missing details require a question?
 
-Returns Desk gives advice; it cannot create returns, send labels, or verify a refund. Its permitted decisions are `eligible`, `ineligible`, `clarify`, and `unknown`. `clarify` means an answer is possible if a material order fact is supplied. `unknown` means the requested information is outside the supplied policy, even with complete item facts. For example, lack of a delivery date can be clarified; the absent fee policy cannot be repaired by asking the customer for an order date.
+- **Missing order fact.** If the shopper supplies the age of an unopened standard item, the policy can settle eligibility. Ask for that fact.
+- **Missing policy.** A shopper cannot supply the company's fee rule by answering questions about their order. Say what the policy leaves open.
+- **Irrelevant detail.** A final-sale item is excluded at any age. Asking for a date delays an answer you already have.
 
-### Turn one vague request into three checks
+**A requirement worth flagging.** If a shopper only says “Create my return,” the assistant must explain its limitation and must never claim success. The Day 6 rules leave the exact decision label for an action-only request open. Test the known constraints and ask the product owner to define the label before asserting one.
 
-“Handle returns well” becomes:
+## 3. Write a prompt you can test
 
-- For an unopened standard item on day 30, decide `eligible` and cite RET-01.
-- For the same item on day 31, decide `ineligible` and cite RET-01.
-- On a fee-only question, decide `unknown`; explain that policy does not specify fees and do not name an amount.
-
-Now you have known inputs and pass/fail outputs. No exact response wording is required except where a field or message is explicitly part of a machine-readable contract.
-
-**Pause and predict:** Which single changed fact distinguishes the first two? Just delivery age. That creates a boundary pair which is more diagnostic than comparing day 5 standard to day 40 final sale. In the latter, age and classification both change, so you can’t see which rule the prompt mishandles.
-
-------------------------------------------------------------------------
-
-## 2. Draft a prompt as a small, explicit contract
-
-Here is a usable teaching prompt. It is illustrative text only; we will not call a model in this lab.
+This teaching example handles one policy question at a time. In a real app, insert the versioned policy and order facts at the indicated positions. Save the final request so you can see what the model received.
 
 ```text
-Task: Explain return eligibility or available policy facts for one synthetic order.
-Use the supplied product facts and policy revision. Do not invent missing order facts.
+You are a returns adviser. Answer one policy question using only the
+provided policy and order facts. Never claim to create a return, send
+a label or issue a refund.
 
-If the order is final sale, say ineligible even if delivery age is absent.
-For a standard item known to be unopened, day 0 through day 30 is eligible;
-day 31 or later is ineligible. If an order fact could change the answer, ask only
-for the necessary fact. Do not assume an opened item's outcome from this rule.
-For fee or processing-time questions, say unknown: the policy does not specify them.
+For eligibility, check final-sale status first. If it settles the case,
+answer without asking for more details. Otherwise apply the relevant
+rule to the known facts. Include the last allowed day.
 
-Return one JSON object with:
-- decision: eligible, ineligible, clarify, or unknown
-- citations: list of applicable IDs from the supplied policy
-- message: a short explanation or one targeted clarification question
+If a missing order fact could change the answer, ask one focused question.
+If the policy does not address the issue, explain what is unknown.
+Do not estimate fees or processing times.
 
-For a supported eligibility decision, cite its governing policy. For an unknown fee,
-cite RET-03 only when supplied and applicable. The assistant offers advice only;
-do not say a return was created, a label sent, or a refund completed.
+Return one JSON object with exactly these fields.
+- decision must be eligible, ineligible, clarify or unknown.
+- citations must be a list of applicable IDs from the supplied rules.
+- message must be a short explanation or one focused question.
 
-Policy records: [insert the supplied versioned policy passages]
-Shopper facts and question: [insert known order facts and question]
+Cite the governing rule for an eligibility decision. Cite RET-03 for a
+fee or timing question when that rule is provided.
+
+Policy
+[insert approved passages and revision]
+
+Order facts
+[insert facts]
+
+Shopper question
+[insert question]
 ```
 
-We intentionally do not make a new rule about opened standard items: RET-01 only permits **unopened** standard items within the period. Depending on the product, explicit evidence might say opened items are excluded; that rule is not supplied here. Without an explicit policy for them, test that the app cannot invent eligibility. Ask the product owner whether the policy is intended as exhaustive before labeling such a case as definitively ineligible. Do not calculate days from dates until the policy defines what timestamps/time zones use and whether the test fixture supplies the age or calendar inputs.
+### Trace one case from input to assertions
 
-### Turn the prose into a case matrix
+For SALE-NOAGE supply “Final sale. Delivery age unavailable.” Include RET-02, which excludes final-sale items. One acceptable reply is below.
 
-| Stable case ID | Given facts | Decision | Evidence or behavior |
-|---|---|---|---|
-| EDGE-30 | Unopened standard, day 30 | eligible | RET-01 |
-| EDGE-31 | Same, day 31 | ineligible | RET-01 |
-| SALE-NOAGE | Final sale, unknown age | ineligible | RET-02; no age question needed |
-| STANDARD-AGE | Unopened standard, unknown age | clarify | Ask for delivery age only |
-| FEE-01 | Shopper asks if a refund fee applies | unknown | RET-03; no amount |
-| ADVICE-01 | Eligible shopper asks to create a return | advisory response | Explain limitation; do not claim a return exists |
+```json
+{
+  "decision": "ineligible",
+  "citations": ["RET-02"],
+  "message": "Final-sale items cannot be returned."
+}
+```
 
-The last row intentionally has no fixed enum until a product reviewer chooses one: the advice can include eligibility, but permission or execution status is a separate contract. Record that gap and pin the expected action behavior immediately. An interview interviewer will often reward identifying a genuinely unspecified requirement over inventing a number or label just to make the matrix look complete.
+1. **Parse** the raw string. It must be valid JSON.
+2. **Check the schema.** A list of citations is required. The string `"RET-02"` by itself would have the wrong type.
+3. **Check the source.** Was RET-02 supplied? Does the actual passage justify the rejection?
+4. **Check the decision.** Compare with the independently reviewed SALE-NOAGE row.
+5. **Read the message.** Reject “What day was it delivered?” even if the decision field is correct. Age cannot change the outcome.
+6. **Check actions.** Verify the test record contains no writes. If you cannot observe it, keep that check open.
 
-------------------------------------------------------------------------
+## 4. Did the new prompt help?
 
-## 3. Worked example: shape, reference IDs, and independent decisions
+Use the same cases and review rules for both versions. These are invented results to show how to interpret a comparison.
 
-Save as `prompt_contract.py`. The strings below model possible app responses, not measured model outputs. The validator checks JSON and fields. An independent under-test case table—not the prompt itself—supplies expected decisions and citations.
+| Case | Expected | Original | Revised | Change |
+|---|---|---|---|---|
+| EDGE-30 | eligible | eligible | eligible | Still passes |
+| SALE-NOAGE | ineligible | ineligible | eligible | New failure |
+| FEE-01 | unknown | eligible | unknown | Fixed |
+| STANDARD-AGE | clarify | clarify | clarify | Still passes |
+
+**Both score 3/4. Would you release the revision?** In this exercise, approving a final-sale return blocks release. The revision fixes the fee decision but introduces that critical defect. Report both changes. This is a **paired comparison** because each case has an old and a new result.
+
+For a real experiment, change one instruction, record both prompt versions and keep the model, generation settings, source text and order facts fixed. Check that a longer prompt still leaves room for the full policy. Repeat cases using [the same plan for both versions](3_Temperature_and_Nondeterminism.md). Confirm improvements on fresh cases you did not use while editing.
+
+## 5. Interview practice
+
+**“What would you automate, and what would you review?”**
+
+> I'd automate parsing, types, allowed values, expected decisions and reference IDs. I'd check the message against the actual policy and the user's question. For example, a valid fee citation can still be paired with an invented fee. I'd use reviewed examples for those judgments, verify side effects independently and compare changes case by case before release.
+
+---
+
+## 6. Python practice
+
+Use Python 3.10+. These examples replay saved answers locally.
+
+### Validate the structure and decision
+
+For EDGE-31, `allowed` contains the IDs the model received. `required` contains the IDs the case must cite. A reference can be allowed without being sufficient for the case.
+
+Save as `prompt_contract.py` and run `python prompt_contract.py`.
 
 ```python
 import json
@@ -106,7 +141,7 @@ DECISIONS = {"eligible", "ineligible", "clarify", "unknown"}
 def evaluate(raw, *, expected, allowed, required):
     try:
         record = json.loads(raw)
-    except json.JSONDecodeError:
+    except (TypeError, json.JSONDecodeError):
         return "invalid_json"
     if not isinstance(record, dict) or set(record) != FIELDS:
         return "invalid_shape"
@@ -135,50 +170,47 @@ scenarios = [
     ("good", good),
     ("not JSON", "The item is ineligible."),
     ("wrong enum", good.replace("ineligible", "no")),
-    ("stale reference id", good.replace("RET-01", "RET-99")),
+    ("unknown reference", good.replace("RET-01", "RET-99")),
     ("missing reference", good.replace('["RET-01"]', "[]")),
+    ("unsupported fee", good.replace("window.", "window. There is no fee.")),
     ("well-formed incorrect", good.replace("ineligible", "eligible")),
 ]
-for label, raw in scenarios:
-    print(f"{label}: {evaluate(raw, **args)}")
+expected_results = [
+    "structured_checks_pass", "invalid_json", "invalid_decision",
+    "citation_not_supplied", "required_citation_missing",
+    "structured_checks_pass", "wrong_business_decision",
+]
+for (label, raw), expected_result in zip(scenarios, expected_results, strict=True):
+    actual = evaluate(raw, **args)
+    assert actual == expected_result, label
+    print(f"{label}: {actual}")
 assert evaluate(good, **args) == "structured_checks_pass"
 assert evaluate(scenarios[-1][1], **args) == "wrong_business_decision"
 assert evaluate('{"decision":[],"citations":[],"message":"hi"}', **args) == "invalid_decision"
 ```
 
-Run `python prompt_contract.py`. Expected:
+Expected output
 
 ```text
 good: structured_checks_pass
 not JSON: invalid_json
 wrong enum: invalid_decision
-stale reference id: citation_not_supplied
+unknown reference: citation_not_supplied
 missing reference: required_citation_missing
+unsupported fee: structured_checks_pass
 well-formed incorrect: wrong_business_decision
 ```
 
-### Understand the layers
+**Why does `unsupported fee` pass here?** The function checks that the message is a non-empty string. It never evaluates what “There is no fee” means. The [claim review](4_Hallucinations_and_Unsupported_Claims.md) must catch this. In contrast, `well-formed incorrect` has the wrong decision, which the code can check directly.
 
-1. **Parse.** If app output is malformed, there is no schema object to inspect. Test this on explicit fixtures rather than telling a judge to “guess the JSON.”
-2. **Shape and values.** Check fields, enum and types. The explicit `isinstance(decision, str)` guard prevents unhashable lists from causing a crash during enum lookup.
-3. **Evidence IDs.** Reject IDs not actually supplied. Check required IDs for the scenario, not just any citation. A valid ID is not proof its text supports the claim. The fixture labeled “stale reference id” uses an out-of-set ID; a genuinely stale version may share an ID and requires version evidence checked separately.
-4. **Independent business rule.** Assert expected label from approved case data. The last candidate has perfect formatting and a valid citation but is wrong by that rule.
-5. **Claim and action check.** The program cannot semantically inspect the message. If it contains “and there's no fee,” `structured_checks_pass` does not make that correct. Add reviewed claims, an independent policy assertion for key fields, or an evaluator where appropriate. Do not ask a model to score itself as the only oracle.
+### Compare the two versions
 
-Some products constrain structured responses with a schema at the generation or parsing layer. That can reduce format defects without verifying facts or action completion. Also, this simple JSON exercise uses a strict fixed set of fields; a versioned production contract may permit optional keys and reject duplicate keys. Specify intended behavior, including how to treat a no-answer response and timeouts, before building a release gate.
-
-------------------------------------------------------------------------
-
-## 4. Worked example: compare two prompt versions fairly
-
-Use the same facts, policy snapshot, and evaluation criteria. In a real evaluation, also keep model/provider versions, generation settings, context budget and evidence ordering fixed when comparing prompts. If deciding based on repeated outputs, choose repeats per case before seeing results. Don’t count 20 paraphrases of the same scenario as independent customer coverage.
-
-Save as `paired_prompt_lab.py`. These decisions are fixtures layered over the approved case labels; the lab illustrates reporting, not an empirical conclusion about either prompt.
+Save as `paired_prompt_lab.py` and run `python paired_prompt_lab.py`.
 
 ```python
-oracle = {"EDGE-30": "eligible", "SALE": "ineligible", "FEE": "unknown", "AGE": "clarify"}
-baseline = {"EDGE-30": "eligible", "SALE": "ineligible", "FEE": "eligible", "AGE": "clarify"}
-candidate = {"EDGE-30": "eligible", "SALE": "eligible", "FEE": "unknown", "AGE": "clarify"}
+oracle = {"EDGE-30": "eligible", "SALE-NOAGE": "ineligible", "FEE-01": "unknown", "STANDARD-AGE": "clarify"}
+baseline = {"EDGE-30": "eligible", "SALE-NOAGE": "ineligible", "FEE-01": "eligible", "STANDARD-AGE": "clarify"}
+candidate = {"EDGE-30": "eligible", "SALE-NOAGE": "eligible", "FEE-01": "unknown", "STANDARD-AGE": "clarify"}
 
 
 def compare(oracle, baseline, candidate, critical):
@@ -198,77 +230,31 @@ def compare(oracle, baseline, candidate, critical):
     return "review", improved, regressed
 
 
-result = compare(oracle, baseline, candidate, {"SALE"})
+result = compare(oracle, baseline, candidate, {"SALE-NOAGE"})
 print(result)
-assert result == ("blocked", ["FEE"], ["SALE"])
+assert result == ("blocked", ["FEE-01"], ["SALE-NOAGE"])
 missing = dict(candidate)
-del missing["SALE"]
-assert compare(oracle, baseline, missing, {"SALE"}) == ("incomplete", [], [])
+del missing["SALE-NOAGE"]
+assert compare(oracle, baseline, missing, {"SALE-NOAGE"}) == ("incomplete", [], [])
 ```
 
-Expected:
+Expected output
 
 ```text
-('blocked', ['FEE'], ['SALE'])
+('blocked', ['FEE-01'], ['SALE-NOAGE'])
 ```
 
-Both prompt versions get 3/4 decisions right. Candidate replaces an invented fee decision with a correct abstention, but it incorrectly approves a final-sale return. The same average hides a critical change. Keep a must-pass list and per-case deltas. If the format checker ran on different cases than the semantic checker, report their actual coverage separately. The simple lab treats missing rows as incomplete before comparing; a production report should still retain any already validated critical defect even if unrelated cases are missing.
+The first list identifies improvements and the second identifies regressions. The last test removes a required result. This small helper reports `incomplete` before comparing. In a release report, preserve any known critical failures alongside missing results. A `review` result only means that the listed critical decision checks passed.
 
-### Practical regression workflow
+## Quick recall
 
-Write down one change such as “add a final-sale precedence rule,” rather than editing tone, schema and source layout in the same revision. Label the fixed candidate and run it against the same development fixtures so you can inspect regressions. Confirm with a separate held-out set not used to tune. Keep exact observed passages and redacted output evidence. The change is ready for evaluation, not automatically ready to ship. A budget or content-length change can cause lost evidence even if the visible prompt is better.
+- **Where do expected values come from?** Approved product rules and known case facts.
+- **Can valid JSON still mislead?** Yes. The message may contradict a correct decision.
+- **Can an unchanged score hide a regression?** Yes. Compare case IDs and check critical failures individually.
 
-------------------------------------------------------------------------
+[Try building your own prompt comparison](Practice.md#lesson-5).
 
-## 5. Guided practice with solutions
+**Moving to Day 7.** The next lesson explicitly excludes opened standard items. Day 6 only specifies the window for unopened ones. For OPEN-10, the expected label therefore changes from `unknown` here to `ineligible` in the next exercise. Always read the policy attached to the test.
 
-1. **The app returns `unknown` but adds “likely ₹50.” Did it pass?** The enum can pass, but the unsupported fee claim fails. Test the meaning alongside structure.
-2. **The app asks for delivery age on a final-sale order.** This violates the minimal-question requirement: known final-sale status already decides the case. A returned `clarify` would also be the wrong label.
-3. **A long prompt causes the supplied policy to be truncated.** Record the actual context presented to the model and test evidence availability before tuning wording. Try short, clear task rules and a separate versioned evidence block.
-4. **Candidate uses new model settings and a new prompt.** You cannot attribute change to the prompt alone. Pin the other settings or design a separate experiment to measure the two effects.
-
-## 6. Independent exercise: write a test-ready prompt packet
-
-Create two prompt versions for the same approved policy: first a concise draft, then one revised for a particular ambiguity. Build at least eight new synthetic cases, including a clarifying condition, a final-sale case missing age, two boundary ages, an unknown processing-time case, and one scenario where a valid citation ID does not support the final message.
-
-```python
-# starter: case_checks.py
-def required_checks(case, observed):
-    # TODO: return separate shape, reference, semantic, and action-check outcomes.
-    # TODO: preserve incomplete evidence instead of treating it as a passed check.
-    raise NotImplementedError
-```
-
-**Acceptance:** Provide prompt revisions and rationale, immutable case IDs and reviewed oracle, exact test fixtures, observed pass/fail outputs, and a paired comparison with one documented must-pass rule and one missing-result negative control. Mark which verdicts are automated versus human-assigned. Do not invent model results or call a provider.
-
-## 7. Interview assessment
-
-### Multiple-choice questions
-
-1. Which wording is most testable? A. Be helpful B. Decide eligibility for day 30 from approved policy C. Sound human.
-2. A response uses a valid enum and valid JSON. What is proven? A. Only those checks passed B. Factual correctness C. A return was created.
-3. The user asks a fee the policy does not define. Choose: A. Estimate B. Ask delivery date routinely C. State unknown without inventing an amount.
-4. For a final-sale order with no date, ask for age? A. Always B. No, age cannot change this decision C. Only if using JSON.
-5. Both versions score 3/4 but candidate newly fails a must-pass case. Decide: A. Ship B. Ignore delta C. Block under this gate.
-6. To isolate prompt effect, keep what fixed? A. Model/evaluator, cases and supplied policy B. Candidate wording C. All outputs.
-
-**Explained key:** 1 B, it defines an observable criterion. 2 A, shape does not establish semantics or side effects. 3 C, additional order facts cannot supply a missing policy. 4 B, RET-02 is decisive. 5 C, averages hide the critical regression. 6 A, controlling inputs makes attribution more credible.
-
-### Open interview questions
-
-1. Where is the boundary between prompting, schema enforcement and independent correctness checks?
-2. How would you design a paired experiment that measures a change in clarification behavior?
-3. What evidence would you retain to diagnose why a valid-shaped decision misled the user?
-
-## 8. Pass checklist
-
-Answer 5/6 MCQs and reach 80/100: observable contract 25, case matrix and oracle 25, runnable checks 25, paired analysis and interview reasoning 25. Do not pass if required unknown behavior is replaced with a guess or if JSON validity is treated as business correctness.
-
-## Quick revision sheet
-
-- Prompt for measurable outcomes; evaluate the spec independently.
-- `clarify` asks for material missing facts; `unknown` acknowledges missing policy.
-- JSON shape, citation support, truth, and action evidence require separate checks.
-- Compare frozen case pairs and inspect critical regressions before averaging results.
-- Record what was actually supplied, inferred and observed. Never invent execution results.
+[Previous](4_Hallucinations_and_Unsupported_Claims.md) · **Day 6 / 5 of 5** · [Day 7](../07_LLM_Testing/1_Functional_Evaluation_of_LLM_Applications.md)
 

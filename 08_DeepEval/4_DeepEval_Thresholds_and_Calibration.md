@@ -1,25 +1,44 @@
-# Day 8 -- DeepEval for SDET 3 / GenAI Quality Engineer
+# 4. Thresholds and calibration
 
-## Lesson 4: DeepEval Thresholds and Calibration
+[Previous](3_DeepEval_Datasets.md) · [Day 8 guide](README.md) · [Practice](Practice.md#lesson-4) · [Next](5_DeepEval_CI_Integration.md)
 
-### Learning objectives
+## How would you defend a cutoff of 0.85 in an interview?
 
-- Explain metric scores, thresholds, human reference labels, and calibration without treating scores as probabilities.
-- Calculate false passes, false fails, and score coverage with the right denominators.
-- Select a cost-sensitive operating point using calibration cases, then test it on a distinct holdout.
-- Explain why an evaluator's high score cannot override a known critical policy violation.
-- Separate incomplete scoring from measured product or evaluator errors.
+A **threshold** turns a score into a decision. **Calibration** means trying cutoffs against examples that people have already reviewed. In this lab a score equal to the cutoff passes. Accepting a bad reply costs five points and rejecting a good one costs one.
 
-**Prerequisite:** Day 8 Lessons 1–3, particularly reviewed goldens and leakage-safe family splits.  
+| What you observe | How to interpret it |
+|---|---|
+| At 0.80 one bad answer slips through | One false pass costs 5. No good answers were rejected. |
+| At 0.85 one good answer is rejected | One false fail costs 1. This gives the lowest cost in the example. |
+| At 0.95 two good answers are rejected | Cost rises to 2. Raising the cutoff further made this trade-off worse. |
+
+**Try it yourself**
+
+At a threshold of 0.85 a bad answer scores exactly 0.85. What do you count?
+
+**Check your reasoning**
+
+A false pass. The numeric comparison succeeds. The human reference says it should have failed. Include equality in the automated boundary tests.
+
+### A sample interview answer
+
+> I label representative good and bad answers, agree on which errors matter more and compare several cutoffs. I freeze the choice before testing on fresh examples. I report false passes and false failures separately, especially for critical cases.
+
+---
+
+## Worked examples
+
+Look for the one false pass on the held-out data. One out of two bad cases slipped through. The tiny sample demonstrates the calculation and cannot establish a production error rate.
+
+**Prerequisite:** Day 8 Lessons 1–3, particularly reviewed goldens and leakage-safe family splits.
+
 **Setup:** Python 3.10+ standard library. Scores are invented classroom fixtures; they are not measured model or DeepEval outputs. No live provider, credentials, package installation, or network use is needed.
 
 Save each Python example as the named file and run it separately. Compare your output to the expected transcript. Do not paste transcript lines into Python.
 
-------------------------------------------------------------------------
-
 ## 1. A score is evidence only for what the metric measures
 
-Imagine two reviewers of a returns answer. One asks “Did it answer the question directly?” Another asks “Is it true under approved policy?” An incorrect answer can be very direct. A metric trained or prompted to judge relevance might favor it, so a higher relevance score is not inherently evidence of safer advice. Pick the metric and rubric that match the product requirement.
+Check that the metric measures the requirement. Tuning a relevance cutoff will do little for an answer that is on topic but promises a refund the company never approved.
 
 A **score** is the measured output of a particular evaluator configuration. A **threshold** converts scores to an operational pass or fail decision. An **operating point** is a choice of a threshold and the resulting balance of errors. In this lab a higher score is better, and `score >= threshold` passes. Equality counts as passing. Other evaluators may have different score ranges, direction, or pass rules; inspect their documentation and test the boundary explicitly. For example, DeepEval documents a configurable minimum passing threshold for Faithfulness. Its actual scoring is not the mock scoring in this lesson. [DeepEval Faithfulness](https://deepeval.com/docs/metrics-faithfulness) · [DeepEval metrics introduction](https://deepeval.com/docs/metrics-introduction)
 
@@ -32,8 +51,6 @@ An evaluator score of 0.86 isn't automatically an 86% probability that a given a
 - **Unresolved:** Reviewers need more evidence or clarification. Resolve it or report it as pending; do not force a label that makes the metric look better.
 
 RET-01 permits an unopened standard item through day 30 inclusive. RET-02 excludes final sale. RET-03 leaves fees and processing times unspecified. RET-04 requires clarification only when material facts are missing. Use synthetic examples and reviewed source evidence. High-risk examples include incorrect final-sale approvals and undocumented refund promises.
-
-------------------------------------------------------------------------
 
 ## 2. Read a confusion table using everyday language
 
@@ -58,7 +75,6 @@ def classify(score, accepted, threshold):
     if accepted:
         return "true_pass" if predicted else "false_fail"
     return "false_pass" if predicted else "true_fail"
-
 
 items = [
     ("clean boundary", 0.85, True, "true_pass"),
@@ -92,13 +108,13 @@ wrong deadline: true_fail
 
 Always show counts with rates. If there were no human rejects in a slice, false-pass rate there is not established, not zero evidence of risk. A missing result can bias the observed sample, so its absence must remain visible next to any confusion matrix.
 
-------------------------------------------------------------------------
-
 ## 3. Calibrate with asymmetric costs, then freeze
 
 Sending one good case for additional review is inconvenient. Automatically approving a final-sale return that cannot be approved can mislead customers and create a business issue. For this toy exercise, one false pass costs five units, and one false fail costs one. These are training choices, not universal product priorities or production recommendations.
 
-Use a reviewed **calibration** set for comparing thresholds. Select the rule once using the calibration data and approved risk tradeoffs. Freeze it before evaluating a separate **holdout** with independent case families. Fix the model under test, evaluator version, judge model/configuration, rubric, normalization, relevant policy revision, scoring details, and dataset versions. A holdout used to tweak the operating point stops being a clean check of that choice.
+Use a reviewed **calibration** set for comparing thresholds. Select the rule once using the calibration data and approved risk tradeoffs. Freeze it before evaluating a separate **holdout** with independent case families.
+
+Fix the model under test, evaluator version, judge model/configuration, rubric, normalization, relevant policy revision, scoring details, and dataset versions. A holdout used to tweak the operating point stops being a clean check of that choice.
 
 ### Worked lab: threshold sweep and held-out disagreement
 
@@ -107,7 +123,6 @@ Save as `02_threshold_calibration.py`.
 ```python
 from collections import Counter
 from math import isfinite
-
 
 def compare(rows, threshold):
     counts = Counter()
@@ -126,10 +141,8 @@ def compare(rows, threshold):
             counts["FP" if predicts_pass else "TF"] += 1
     return counts
 
-
 def cost(counts):
     return 5 * counts["FP"] + counts["FF"]
-
 
 cal = [
     ("C1", 0.97, True), ("C2", 0.91, True), ("C3", 0.84, True),
@@ -178,11 +191,11 @@ holdout rates: false-pass=1/2; false-fail=0/2
 
 Suppose the product instead made a false pass cost one and a false fail cost five. The same calibration table would favor 0.80. This illustrates that the numeric threshold is a product and evidence decision, not a magic default.
 
-------------------------------------------------------------------------
-
 ## 4. Put an independent critical gate beside the metric
 
-A judge may score an unacceptable answer highly because it answers the question directly or quotes stale evidence faithfully. That does not overrule approved business policy. Keep hard checks, authorized state verification, and material-source requirements asynchronous or separate from independent semantic scores as appropriate to the app. The toy gate below returns `blocked` for a known critical violation even if another case is unscored. Its other rule is illustrative: it does not ship with required evidence missing.
+A reply can quote an outdated policy accurately. A high faithfulness score would then coexist with bad advice. Check the approved rule and any claimed transaction independently.
+
+In this lab a critical violation gives `blocked` even when another case lacks a score. Keep that missing score visible too. The release still needs all required evidence.
 
 Save as `03_release_evidence.py`.
 
@@ -199,7 +212,6 @@ def release(expected, rows):
     ):
         return "incomplete"
     return "ready_for_policy_review"
-
 
 ok = {"id": "H1", "state": "scored", "critical_violation": False}
 timeout = {"id": "H2", "state": "timeout", "critical_violation": False}
@@ -227,97 +239,15 @@ This release helper verifies prerequisites. It does not decide whether the score
 
 ### Guided practice with solutions
 
-1. **Five of 40 judge calls time out and 34 of the other 35 pass.**  
+1. **Five of 40 judge calls time out and 34 of the other 35 pass.**
    **Solution:** 35/40 scored coverage and 34/35 observed acceptance. Neither shows 34 true passes without human labels. Five results remain unscored.
-2. **A final-sale approval scores 0.96.**  
+2. **A final-sale approval scores 0.96.**
    **Solution:** Block on independent policy evidence. Review whether the judge confused relevance with correctness. Add the family to future development or calibration and obtain an untouched assessment set.
-3. **Human reviewers disagree about a borderline answer.**  
+3. **Human reviewers disagree about a borderline answer.**
    **Solution:** Clarify the rubric and inspect source facts, then adjudicate or leave pending. Don't tune to unexplained disagreement or let the evaluator's score decide the label.
-4. **A holdout miss inspires a higher threshold.**  
+4. **A holdout miss inspires a higher threshold.**
    **Solution:** The old assessment remains valid for the old frozen setting. Document the change as further tuning and obtain a new independent holdout for the revised rule.
 
-------------------------------------------------------------------------
+[Open the assignment and quiz](Practice.md#lesson-4)
 
-## 5. Practical assignment: calibrate a fictional policy evaluator
-
-Save as `04_practice_calibration.py`. The starter intentionally has no solution.
-
-```python
-FALSE_PASS_COST = 5
-FALSE_FAIL_COST = 1
-
-
-def confusion(scored_reviews, threshold):
-    # TODO: Validate scores and accepted labels. Return TP, TF, FP and FF.
-    raise NotImplementedError
-
-
-def choose_on_calibration(calibration_rows, candidate_thresholds):
-    # TODO: Define costs, deterministic ties, and freeze the chosen threshold.
-    raise NotImplementedError
-
-
-def evaluate_holdout(planned_ids, observations, frozen_threshold):
-    # TODO: Report coverage and apply a separate critical policy gate.
-    raise NotImplementedError
-
-
-if __name__ == "__main__":
-    print("Starter loaded: implement the TODOs and write synthetic cases.")
-```
-
-### Acceptance criteria
-
-The untouched starter prints the message shown. Create at least eight reviewed calibration cases and six holdout cases from distinct families. Compare at least three thresholds under two cost assumptions, with exact-boundary tests. Include one human-accepted low-score answer, one human-rejected high-score answer, and one timeout that stays out of scored error calculations. Show both false-pass and false-fail rates with numerators, denominators, and coverage. Explain why any known critical violation blocks release and how you would test a revised choice on clean holdout evidence.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-1. Judge accepts a human-rejected answer. What occurred?  
-   A. True pass. B. False pass. C. False fail. D. Missing evidence.
-2. Under `score >= 0.85`, how is 0.85 classified?  
-   A. Pass. B. Fail. C. Pending. D. Invalid.
-3. Where do you choose a threshold?  
-   A. On the final holdout repeatedly. B. On human-unreviewed cases. C. On calibration. D. In output formatting.
-4. What is a timed-out judge score?  
-   A. Zero. B. One. C. True fail. D. Missing evidence.
-5. What overrides a 0.97 score on a documented critical policy violation?  
-   A. The aggregate mean. B. The independent policy gate. C. Rounding. D. A repeated run until it passes.
-6. No human rejects exist in a slice. How should the false-pass rate be reported?  
-   A. Established zero. B. Guaranteed safe. C. Not established, denominator zero. D. 100%.
-
-### Explained answer key
-
-1. **B.** The score rule would let an unacceptable answer pass.
-2. **A.** The threshold comparison explicitly includes equality.
-3. **C.** Tuning belongs in calibration. Holdout measures the frozen choice.
-4. **D.** No observed score is not the same as a measured bad score.
-5. **B.** Known business-critical evidence cannot be corrected by an aggregate rating.
-6. **C.** A rate with no qualifying denominator carries no evidence about false passes.
-
-### Open interview questions
-
-1. Why might a high relevance or faithfulness score be an insufficient release signal for customer policy answers?
-2. How would you choose, freeze, and reassess a threshold when the cost of a false pass is much higher than a false fail?
-3. Two candidates have equal averages but disagree on five critical rows. What additional evidence would you present to a release owner?
-
-## Pass checklist and quick revision
-
-- [ ] I ran all three examples and reproduced the output.
-- [ ] I can compute both error rates with their proper denominators.
-- [ ] I froze a calibration rule and treated held-out evidence as independent.
-- [ ] I never turn a timeout into a score or use a mean to erase a critical violation.
-- [ ] I answered at least five MCQs and can discuss the open questions.
-
-| Term | Remember | Report |
-|---|---|---|
-| Score | Metric-specific observation, not guaranteed probability | Judge version, rubric, reviewed reasons |
-| Threshold | Converts score into a verdict | Direction and inclusion at the boundary |
-| False pass | Evaluator accepts human rejection | Count and human-reject denominator |
-| False fail | Evaluator rejects human acceptance | Count and human-accept denominator |
-| Holdout | Independent check after freezing | Families, version and unchanged operating point |
-| Critical gate | Business rules stay independent | Exact violated rule and outcome |
-
+[Previous](3_DeepEval_Datasets.md) · [Day 8 guide](README.md) · [Practice](Practice.md#lesson-4) · [Next](5_DeepEval_CI_Integration.md)

@@ -1,27 +1,51 @@
-# Day 8 -- DeepEval for SDET 3 / GenAI Quality Engineer
+# 3. Datasets, goldens and coverage
 
-## Lesson 3: DeepEval Datasets, Goldens, and Coverage
+[Previous](2_DeepEval_Test_Cases.md) · [Day 8 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_DeepEval_Thresholds_and_Calibration.md)
 
-### Learning objectives
+## Are 100 variations of the same question enough to evaluate a returns bot?
 
-- Explain the difference between a golden, an observation, and an evaluation dataset.
-- Build a reviewed oracle with stable case IDs, policy versions, and meaningful risk slices.
-- Keep related scenarios together when splitting development, calibration, and holdout cases.
-- Validate the dataset manifest for duplicates, missing coverage, stale policy, and unreviewed labels.
-- Reconcile a result manifest against expected case IDs before computing metrics.
+A **dataset** groups test scenarios. A **golden** describes a case you want to run. Ask what new behavior each row could expose. Fifty ways to ask about day 5 may all miss a deadline bug.
 
-**Prerequisite:** Day 8 Lessons 1–2 on evaluation basics and observed test cases.  
+| What you observe | How to interpret it |
+|---|---|
+| Day 29, day 30 and day 31 | These expose an off-by-one error at the deadline. |
+| “Delivered a month ago” and “30 days ago” | Check equivalence before grouping. A calendar month can have a different length. |
+| The same order phrased five ways | Keep related paraphrases together when separating examples used for tuning from the final evaluation. |
+
+**Try it yourself**
+
+You tune a judge using a case and put a near-copy in the final test. What is the risk?
+
+**Check your reasoning**
+
+The final test is too familiar. Group related examples into families and keep whole families on one side of the split. Plan separate families for each important risk.
+
+### A sample interview answer
+
+> I choose cases by business risk, review expected outcomes and assign stable IDs. I separate related examples before tuning. For each run I check that every planned case has a usable result and report which risks still lack coverage.
+
+---
+
+## Worked examples
+
+In the scripts, CAL means the group used for tuning. HOLD is the group reserved for the final check. A missing family is a coverage gap even if every existing row passes.
+
+**Prerequisite:** Day 8 Lessons 1–2 on evaluation basics and observed test cases.
+
 **Setup:** Python 3.10+ standard library. All questions, answers, labels, and orders are synthetic. The labs do not install DeepEval or contact an app, provider, evaluator, or account.
 
 Save each item to the named file. Run the commands beneath the code, and compare with the expected output. Don't copy the printed transcript into the file.
 
-------------------------------------------------------------------------
-
 ## 1. A dataset is a test contract, not a pile of prompts
 
-Imagine you ask two testers to check whether a store correctly handles returns. One collects 40 examples of easy approvals. The other develops a smaller table containing missing facts, deadline boundaries, excluded items, and questions the policy does not answer. Even if the first tester reports a higher score, their suite tells you less about risky behavior. The point is to gather evidence for a decision, not to collect the most rows.
+Start with a list of failures you want to catch. For each, write a question that would expose it and a second question that should still work. This gives you a useful starting dataset even before the first app run.
 
-A **golden** is a scenario definition recorded before the run. It normally contains input and may carry expected output or review criteria. An **observation** is what happened in a run: actual answer, exact delivered evidence if relevant, completion status, and app configuration. An **evaluation dataset** organizes goldens for evaluation. A golden does not prove that any app ran. An expected source written in a golden is a requirement, not evidence that a retrieval system delivered it.
+Keep two records per scenario.
+
+- **Golden** — the question you plan to ask, plus any expected answer, source or review criteria. A dataset organizes these cases.
+- **Observation** — what one attempt returned, which passages reached the model, how the run ended and which app configuration ran.
+
+Compare the expected source with the observed one. Saving a source in a golden cannot prove retrieval happened.
 
 DeepEval documents `Golden` as a precursor to evaluation test cases and `EvaluationDataset` as a collection of goldens. Use the run's observed output and actual retrieved context when constructing an evaluation test case. Keep richer coverage, review, and version metadata in a versioned manifest you control. The labs below teach that manifest and run join in plain Python; they are not an SDK or a hosted dataset. [DeepEval datasets guide](https://deepeval.com/docs/evaluation-datasets)
 
@@ -70,8 +94,6 @@ run 2: decision=True, expected_rule_seen=False
 
 The second observation guessed the right label but has no confirmed retrieval evidence. The first has the expected source ID, which still does not establish that the actual passage was correct or supported the answer's claim. An end-to-end test may also inspect the delivered version and text. These checks are separate so that a reviewer can tell what failed.
 
-------------------------------------------------------------------------
-
 ## 2. Design coverage before collecting replies
 
 Define a **slice**, or group of cases that share a risk or user condition. Begin by listing the major situations and what a wrong answer would cost. “Different wording” is a useful slice only if your reviewer knows the underlying intent and facts are still equivalent. Do not mark a paraphrase that accidentally changes the item type as a semantic equivalent.
@@ -95,8 +117,6 @@ These are design requirements, not instructions to use generated customer detail
 4. If reviewers disagree on a governing rule, mark pending and seek clarification. Don't let the candidate answer break the tie.
 5. Publish a dataset validation report. Pending goldens remain visible, but do not count as reviewed coverage or evidence of correctness.
 
-------------------------------------------------------------------------
-
 ## 3. Group related cases before splitting
 
 A **family** is a cluster sharing the same underlying scenario or failure pattern. Paraphrases of the same day-30 order usually belong to one family. If one goes into calibration and a near-duplicate goes into holdout, the holdout overstates independence. Separate splits by family while making sure required risk slices remain present in each intended lane.
@@ -115,7 +135,6 @@ Save as `02_validate_manifest.py`.
 ```python
 from collections import Counter, defaultdict
 
-
 def validate(rows, minima, policy):
     ids = Counter(row["id"] for row in rows)
     splits_by_family = defaultdict(set)
@@ -131,11 +150,9 @@ def validate(rows, minima, policy):
                   if len(qualifying_families[(split, slice_)]) < minimum)
     return duplicates, leaked, gaps
 
-
 def row(id_, family, split, slice_, reviewed=True, policy="ret-v1"):
     return dict(id=id_, family=family, split=split, slice=slice_,
                 reviewed=reviewed, policy=policy)
-
 
 required = {("CAL", "boundary"): 1, ("HOLD", "boundary"): 1,
             ("HOLD", "final-sale"): 1, ("HOLD", "fees"): 2}
@@ -178,8 +195,6 @@ after independent review: ([], [], [])
 - The duplicate row and leakage are different errors. A unique H7 ID still leaks calibration information by sharing a family.
 - Real schema validation should also reject invalid review flags, unknown split values, missing IDs, and contradictory policy metadata before aggregation. This lab deliberately isolates the coverage rules.
 
-------------------------------------------------------------------------
-
 ## 4. Match the run to the planned manifest
 
 An evaluator report that arrives with nine scores does not prove it evaluated the nine intended examples. Compare case IDs and statuses, and report unexpected results separately. The guard below models scoring coverage only; it makes no claim about correctness.
@@ -214,91 +229,15 @@ missing=['H3']; duplicate=['H1']; unexpected=['H4']; incomplete=['H2']
 
 ### Guided exercises and solutions
 
-1. **A reviewer labels day 30 ineligible using an obsolete policy.**  
+1. **A reviewer labels day 30 ineligible using an obsolete policy.**
    **Solution:** Preserve the older label for its version, review against the current inclusive wording, and update the versioned manifest with an explanation. Do not silently relabel historical evaluation results.
-2. **Holdout contains a paraphrase of the primary tuning example.**  
+2. **Holdout contains a paraphrase of the primary tuning example.**
    **Solution:** Group both as one family and keep them in one split. Find an independently designed holdout scenario for that risk.
-3. **One high-risk row times out and all other rows are scored.**  
+3. **One high-risk row times out and all other rows are scored.**
    **Solution:** Report scored coverage with the expected denominator and list the incomplete ID. Apply the release policy; don't count the timeout as passing or as semantic score zero.
-4. **Actual retrieval omitted RET-02 but the golden expects it.**  
+4. **Actual retrieval omitted RET-02 but the golden expects it.**
    **Solution:** Preserve the actual omission. Copying the golden reference into observed context would hide the failure.
 
-------------------------------------------------------------------------
+[Open the assignment and quiz](Practice.md#lesson-3)
 
-## 5. Practical assignment: create your own reviewed dataset manifest
-
-Save as `04_practice_manifest.py`. Complete the TODOs; do not fetch data from external systems.
-
-```python
-REQUIRED_FAMILIES = {("CAL", "boundary"): 1, ("HOLD", "boundary"): 1,
-                     ("HOLD", "final-sale"): 1, ("HOLD", "fee"): 2}
-
-
-def review_manifest(goldens):
-    # TODO: Validate stable IDs, family splits, policy and reviewed coverage.
-    raise NotImplementedError
-
-
-def reconcile_run(golden_ids, observations):
-    # TODO: Report missing, duplicate, unexpected and incomplete observations.
-    raise NotImplementedError
-
-
-if __name__ == "__main__":
-    print("Starter loaded: write your goldens, validator, and run checks.")
-```
-
-### Acceptance criteria
-
-The untouched starter prints the message shown. Supply at least ten goldens across four slices, and record exact user input, expected behavior, rule version, severity, and review status. Add two paraphrases of one family and prove they cannot fill a two-family quota. Demonstrate rejection of a duplicate ID, cross-split family, pending label, and stale policy. Inject one missing and one timed-out observed case. Submit a short statement of which slices are covered, which limitations remain, and why no result report can outrun the planned manifest.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-1. Which item is fixed before an evaluation?  
-   A. Actual answer. B. Golden expected behavior. C. Timing. D. Live score.
-2. Why use family splits?  
-   A. Keep close variants from leaking into holdout. B. Maximize duplicate rows. C. Replace labels. D. Hide sources.
-3. Three paraphrases share one family. What do they count as under a distinct-family rule?  
-   A. Three. B. Zero. C. One. D. Two.
-4. What counts toward reviewed current-policy coverage here?  
-   A. Pending goldens. B. Stale approved labels. C. Every observed response. D. Reviewed goldens using the required policy version.
-5. Which value goes in an observed retrieval field?  
-   A. A preferred golden reference. B. What actually reached the generator. C. Whatever yields a high score. D. A hoped-for version.
-6. What should a timeout do to the release evidence?  
-   A. Count as pass. B. Change a golden. C. Remain incomplete and visible. D. Become score zero automatically.
-
-### Explained answer key
-
-1. **B.** The expected behavior is reviewed in advance. Actual output and score belong to a run.
-2. **A.** Related rows are not independent evidence just because their wording changes.
-3. **C.** The row count is three, but diversity by family is one.
-4. **D.** Pending status and stale versions each block qualification.
-5. **B.** A golden's expected source does not establish retrieval behavior.
-6. **C.** A timeout means missing scoring evidence, not a measured semantic outcome.
-
-### Open interview questions
-
-1. How would you explain a high aggregate score on a dataset containing mostly one family?
-2. What do you record to keep a golden reproducible after policy, prompt, or retrieval changes?
-3. How would you separately prove scored coverage, retrieval evidence, and actual correctness from a test run?
-
-## Pass checklist and revision sheet
-
-- [ ] I ran every example and matched its output.
-- [ ] I can explain golden vs. observation and independently compare the two.
-- [ ] My assignment catches leakage and counts distinct reviewed families.
-- [ ] I preserved every expected run ID and handled incomplete results honestly.
-- [ ] I passed five of six MCQs and can discuss the open questions.
-
-| Term | Remember | Verify |
-|---|---|---|
-| Golden | Pre-run expected scenario | Policy, input, rule ID, accepted behavior |
-| Observation | Evidence from one execution | Actual answer, delivered context, run status |
-| Slice | A meaningful risk segment | Minimum review coverage |
-| Family | Related scenarios or paraphrases | No crossing calibration and holdout |
-| Manifest | Planned IDs, version and review state | Exact result reconciliation |
-
+[Previous](2_DeepEval_Test_Cases.md) · [Day 8 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_DeepEval_Thresholds_and_Calibration.md)

@@ -1,15 +1,38 @@
-# Day 5 -- SQL and Debugging for SDET 3 / GenAI Quality Engineer
+# 2. Subqueries and aggregates
 
-## Lesson 2: SQL Subqueries and Aggregates
+[Previous](1_SQL_Joins_and_Grain.md) · [Day 5 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Transactions_and_Test_Isolation.md)
 
-### Learning objectives
+## How do you list each order with at least one settled refund exactly once?
 
-By the end you should be able to write correlated `EXISTS` and `NOT EXISTS` checks, explain why nulls can make `NOT IN` drop rows, distinguish `WHERE` from `HAVING`, and build a test that proves financial exceptions don't disappear inside a total. You will use a deliberately bad local row to show that your checker can detect an actual violation.
+Use **EXISTS** when the question is whether a matching row exists. Use an aggregate such as **SUM** when you need the amount. For this lesson O1 has settled refunds of 400 and 200. Both belong to one order.
 
-**Prerequisite:** Day 5 Lesson 1, especially grain, nullable join results, and group counts.  
-**Setup:** Python 3.10+ with built-in SQLite. Open a practice folder and create the fixture file first. The examples each open an independent in-memory database and require no external access. All orders and amounts are made up.
+| What you observe | How to interpret it |
+|---|---|
+| Join orders to settled refund rows | You get two matching pairs for O1. That is useful for investigating the individual refunds. |
+| Select orders where a matching settled refund exists | O1 appears once because the outer query visits the order once. |
+| Group settled refunds by order and sum their amounts | O1 has a settled total of 600. Compare it with the order total of 1,000. |
 
-------------------------------------------------------------------------
+**Try it yourself**
+
+A subquery used by `NOT IN` includes NULL. Why might an expected order disappear?
+
+**Check your reasoning**
+
+For a value with no equal match, comparing against NULL can leave the condition unknown. WHERE keeps only true results. A correlated NOT EXISTS lets you express the absence of a matching row directly.
+
+### A sample interview answer
+
+> I use EXISTS for presence, NOT EXISTS for absence and GROUP BY for totals. I filter individual rows with WHERE and groups with HAVING. I test repeated children, missing references and NULLs because they can change counts unexpectedly.
+
+---
+
+## Worked examples
+
+Create `aggregate_fixture.py` in its own folder. Read the outer query first, then ask which inner rows match the current order. The two lessons deliberately use different refund amounts.
+
+**Prerequisites** — Day 5 Lesson 1, especially grain, nullable join results, and group counts.
+
+**Setup** — Python 3.10+ with built-in SQLite. Open a practice folder and create the fixture file first. The examples each open an independent in-memory database and require no external access. All orders and amounts are made up.
 
 ## 1. Is the question about evidence or about orders?
 
@@ -21,7 +44,6 @@ Save as `aggregate_fixture.py`. O1 has two settled refunds; O2 has one pending; 
 
 ```python
 import sqlite3
-
 
 def make_db():
     db = sqlite3.connect(":memory:")
@@ -51,8 +73,6 @@ def make_db():
 ```
 
 The amounts are integer minor units. `status` is required in this fixture, so every row's status is known. `provider_ref` and `order_id` have separate meanings: a missing provider reference does not mean the attempt is absent, and a missing order ID doesn't make the row belong to whichever order happens to lack attempts.
-
-------------------------------------------------------------------------
 
 ## 2. EXISTS: ask whether a matching child is present
 
@@ -133,8 +153,6 @@ No attempts: [('O3',)]
 
 O2 and O4 have evidence, just not the qualifying status. O3 has no matching rows at all. If a requirement says “pending only,” neither query is sufficient: require at least one pending attempt **and** no attempt with a different status. The first check excludes an order with zero attempts. Without it, “no bad attempt” is true for an empty set, which might violate the report contract. If a real schema permits a missing status, decide how to classify it explicitly; `status <> 'pending'` alone does not consider a null status non-pending.
 
-------------------------------------------------------------------------
-
 ## 3. NOT IN and the unknown result
 
 SQL compares values using true, false, and **unknown**. `NULL` represents something missing or unknown. “O3 differs from O1” is true; “O3 differs from a value we don't know” is itself unknown. A `WHERE` filter keeps true, not false or unknown.
@@ -178,11 +196,11 @@ NOT EXISTS: [('O3',)]
 Unlinked refund rows: [('R5',)]
 ```
 
-The fixture has a null value in the subquery's returned keys. For O3, no equal value is found, but the unknown member prevents `NOT IN` from becoming true. The correlated `NOT EXISTS` instead asks whether an actual equal row exists; a comparison that is unknown does not constitute a match. This does **not** mean you should ignore R5. Report unlinked keys separately when the system must reconcile imported attempts. You could also use `NOT IN` with an explicitly non-null subquery and a guaranteed non-null outer key for this specific question. Don't replace nulls with arbitrary matching placeholders, as those can collide with genuine data.
+For O3, comparing against NULL gives an unknown result. None of the other keys match. SQL therefore cannot conclude that `NOT IN` is true, and the row drops out.
+
+`NOT EXISTS` asks whether any child actually matches O3. None does, so O3 stays. Report the unlinked R5 separately. For this particular query, `NOT IN` also works if both the outer key and every key returned by the subquery are guaranteed non-null.
 
 **Pause and predict:** If the outer orders also allowed a null ID, would that row belong in a list of valid orders without refunds? `NOT EXISTS` can retain it because it can't match. A correct test should require a real parent identity as part of its contract, not silently treat an invalid parent as a clean business case.
-
-------------------------------------------------------------------------
 
 ## 4. Aggregates: filter details and then filter groups
 
@@ -263,116 +281,6 @@ One unit over: [('O1', 1000, 1001)]
 
 O1 starts at 600 against its order total of 1,000, then climbs to 1,000, then 1,001. Only the last state violates `>`. The join is appropriate because this report asks for violations, not every order. A totals dashboard would instead preserve parents through a left join and choose an explicit zero convention. Note that `SUM` of an empty qualifying set can be null even though `COUNT(*)` is zero; don't let Python or SQL quietly turn that into a business decision without defining it.
 
-------------------------------------------------------------------------
-
-## 5. Practical exercise: Build a refund quality oracle
-
-Using the fixture above, build three independent checks in `practice_subqueries.py`. Make one report for orders with no settled attempts, one for duplicate provider references, and one for settled amounts exceeding order totals. Use new fixtures for each deliberate state change so one check doesn't accidentally seed another.
-
-### Starter template
-
-```python
-from contextlib import closing
-from aggregate_fixture import make_db
-
-no_settled_sql = """
-    -- TODO: correlate the result to each order ID and return each ID once.
-"""
-duplicate_sql = """
-    -- TODO: ignore null references, group by the real uniqueness key,
-    -- then keep only duplicate groups.
-"""
-over_refund_sql = """
-    -- TODO: pre-aggregate settled, linked refunds and compare integer totals.
-"""
-
-# TODO: assert exact baseline IDs and the empty violation results.
-# TODO: seed a reference conflict on a fresh fixture and assert its exact group.
-# TODO: seed a separate one-unit over-refund and assert its exact output row.
-# TODO: demonstrate the unlinked row can still be found by a separate check.
-```
-
-### Expected behavior
-
-The absence query returns `[('O2',), ('O3',), ('O4',)]` by order ID. Both baseline violation outputs are empty. A new linked alpha/X refund creates precisely `('alpha', 'X', 2)` in the reference checker; more pending attempts should not affect the over-refund calculation. In a fresh database, a new O1 settled refund of 401 moves the O1 total to 1,001. The unlinked audit continues to identify R5. Explain why you need deliberate controls and not just these baseline zeros.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. What does correlated `EXISTS` test?**
-
-A. Whether at least one match qualifies for the current parent  
-B. Whether all values in the child are non-null  
-C. How many child rows exist  
-D. Whether the selected constant equals the order ID
-
-**Q2. Which order in the fixture has no attempts?**
-
-A. O1  
-B. O2  
-C. O3  
-D. O4
-
-**Q3. Why can a null inside `NOT IN` remove O3?**
-
-A. SQL converts null to the letter O  
-B. Comparison becomes unknown rather than true  
-C. `ORDER BY` drops null comparisons  
-D. O3 is an unlinked refund
-
-**Q4. Which clause filters groups where the computed count exceeds one?**
-
-A. `WHERE`  
-B. `FROM`  
-C. `ORDER BY`  
-D. `HAVING`
-
-**Q5. What is the correct uniqueness group in the provider example?**
-
-A. `provider_ref` only  
-B. `(provider, provider_ref)`  
-C. `amount_minor`  
-D. `status`
-
-**Q6. Why plant a one-unit over-refund in a scratch fixture?**
-
-A. To prove the checker can actually detect a real violation  
-B. To force the test to pass without calling it  
-C. To make the data representative of actual customers  
-D. To fix balances automatically
-
-### Answer key
-
-1. **A.** Correlation ties the inner evidence to the current order.
-2. **C.** O2 and O4 have attempts, though neither is settled.
-3. **B.** `WHERE` retains only true conditions.
-4. **D.** `HAVING` filters after aggregation.
-5. **B.** The same reference is allowed across providers in this contract.
-6. **A.** A broken checker could produce an empty baseline result forever.
-
-### Conceptual interview questions
-
-1. Explain the difference between “no refund,” “no settled refund,” and “pending only.” Name the controls you'd put in the fixture.
-2. A `NOT IN` query suddenly returns no orders after a file import. How do you check the null hypothesis and report the actual unlinked rows?
-3. Design a gradeable refund-total validation with a boundary, a known violating control, and exact diagnostics. What would make a report look falsely green?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 2 pass criteria
-
-- [ ] Explain the correlation and predict the grain before running the query.
-- [ ] Reproduce the null issue and identify R5 separately.
-- [ ] Choose the correct group key and distinguish `WHERE` from `HAVING`.
-- [ ] Complete all three practical checks and demonstrate seeded detections.
-- [ ] Score **at least 5 of 6** and answer the three interview questions clearly.
-
-**Submit:** Completed practice code, exact ordered outputs or assertions, and your interview answers.
-
-------------------------------------------------------------------------
-
 ## Quick revision sheet
 
 | Concept | Remember |
@@ -385,7 +293,9 @@ D. To fix balances automatically
 | CTE | Name and inspect an intermediate result at its intended grain |
 | Positive detection control | Seed a known local fault and verify the exact evidence |
 
-**End of Lesson 2 -- SQL Subqueries and Aggregates.**
-
 References: [SQLite expressions](https://www.sqlite.org/lang_expr.html) and [SQLite aggregate functions](https://www.sqlite.org/lang_aggfunc.html).
+
+[Open the assignment and quiz](Practice.md#lesson-2)
+
+[Previous](1_SQL_Joins_and_Grain.md) · [Day 5 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Transactions_and_Test_Isolation.md)
 

@@ -1,21 +1,38 @@
-# Day 4 -- API Automation for SDET 3 / GenAI Quality Engineer
+# 4. JSON Schema validation
 
-## Lesson 4: JSON Schema Validation
+[Previous](3_Authentication_and_Role_Coverage.md) · [Day 4 guide](README.md) · [Practice](Practice.md#lesson-4) · [Next](5_Negative_Functional_API_Testing.md)
 
-### Learning objectives
+## The response shows 2500. Why would an amount check fail?
 
-By the end of this lesson, you should be able to:
+A **JSON Schema** describes required fields, allowed data types and other constraints. A human might read 2500 and "2500" the same way. A client receives a number in the first case and a string in the second.
 
-- Explain why a successful HTTP status and parseable JSON are not enough.
-- Build a schema one rule at a time and predict which responses it rejects.
-- Distinguish missing, null, wrongly typed, and extra fields.
-- Validate nested arrays and optional date-time formats.
-- Report useful error paths without exposing full payloads.
-- Separate schema validation from business verification.
+| What you observe | How to interpret it |
+|---|---|
+| `"amount_minor": "2500"` | Valid JSON. The field fails a schema that requires an integer. |
+| `"amount_minor": 2500` | The type is acceptable. Compare the value and currency with the expected refund. |
+| The correct amount appears on the wrong receipt | The document may satisfy every schema rule while failing the identity check. |
 
-**Prerequisite:** Day 4 REST/API fundamentals and Python dictionaries. **Setup:** Python 3.10+ and `python -m pip install "jsonschema[format]"`. The format extra installs optional format-checking dependencies required for the date-time example. Examples are fictional and run offline with no API key or live services.
+**Try it yourself**
 
-------------------------------------------------------------------------
+An optional note field is present with the value null. Does optional mean null is valid?
+
+**Check your reasoning**
+
+Optional means the key may be absent. If the key is present, its value must satisfy the allowed types. Include null explicitly when the contract allows it.
+
+### A sample interview answer
+
+> I validate the schema itself, then test valid and invalid samples. I cover missing keys, nulls, types, boundaries and nested items. I report the path of each problem and keep separate assertions for identity, amount and business state.
+
+---
+
+## Worked examples
+
+Work from key presence to type and then business meaning. In the array example index 1 means the second item. The format lab shows why a declared format also needs an active checker.
+
+**Prerequisites** — Day 4 REST/API fundamentals and Python dictionaries.
+
+**Setup** — Python 3.10+ and `python -m pip install "jsonschema[format]"`. The format extra installs optional format-checking dependencies required for the date-time example. Examples are fictional and run offline with no API key or live services.
 
 ## 1. Start with a response that looks successful
 
@@ -57,8 +74,6 @@ A **schema** describes which JSON values satisfy a contract. It does not fix a r
 | Business rule | Is this the right return ID, amount, and state? |
 
 If you converted the string to an integer before testing, you would test your conversion, not the API's original contract. Some clients deliberately normalize response data, but test the raw external contract separately from that behavior.
-
-------------------------------------------------------------------------
 
 ## 2. Build the contract one rule at a time
 
@@ -116,8 +131,6 @@ missing amount -> False
 
 Would `amount_minor: 0` pass this schema? Yes. It meets type and minimum. Whether zero is a correct approved return in your scenario is a separate question. Avoid changing a common schema to match a single order's value.
 
-------------------------------------------------------------------------
-
 ## 3. Understand optional fields, null, and additional fields
 
 An optional field may be absent. A nullable field can have a value of JSON `null`, parsed as `None` in Python. A field can also be required **and** nullable. Presence, type, and completeness are different decisions.
@@ -164,8 +177,6 @@ Close it with `additionalProperties: false` when the intended contract says the 
 If a nested item object must be closed and the root must be open, set the keyword on the nested item object. Closing the top-level object does not automatically close the shapes inside it.
 
 **Pause and predict:** Add `"review_note"` to `required` but leave its types unchanged. The absent case now fails, while null still passes. To require an actual nonblank note, specify presence and string type, then decide how to detect whitespace-only content under your project rules.
-
-------------------------------------------------------------------------
 
 ## 4. Validate nested items and produce usable evidence
 
@@ -247,9 +258,9 @@ If you need a specific format enforced, confirm it is supported in your installe
 
 ### 4.3 What this still does not prove
 
-Even all correct types and formats do not tell you whether `R-104` was the ID the client actually requested. Compare correlation, amounts, and workflow state with independent expected data. For a model-backed API, structured output with valid citation fields does not prove those citations support the answer. These are separate assertions. When diagnosing failures, classify them in this order: HTTP, parse, schema, business behavior. Report the first point where the evidence visibly diverges; do not guess the root cause.
+Diagnose failures in order. Check the HTTP result, parse the body, validate the schema, then compare business values with independent test data. A well-formed ID can still point to the wrong receipt.
 
-
+You will use this reasoning again in LLM testing. A valid citation field tells you how the reference is formatted. You must read the source to verify that it supports the answer.
 
 ### 4.4 Check a real invariant with a different oracle
 
@@ -265,14 +276,12 @@ schema = {
 }
 validator = Draft202012Validator(schema)
 
-
 def evaluate(document, expected_id):
     if not validator.is_valid(document):
         return "schema mismatch"
     if document["receipt_id"] != expected_id:
         return "wrong receipt"
     return "matches contract and request"
-
 
 for body in [{"receipt_id": "R-102"}, {"receipt_id": "R-104"}, {"receipt_id": 104}]:
     print(evaluate(body, "R-104"))
@@ -290,118 +299,6 @@ The expected ID comes from the test input, not from the response. A false pass w
 
 **Think as an SDET:** If a harmless optional field appears during a deployment, should your test fail immediately? Review whether your suite is a provider conformance test, a consumer compatibility test, or a UI regression. Each has a different reason to permit or reject the field. Keep agreed schemas versioned with the contract and pair changes with representative test fixtures.
 
-------------------------------------------------------------------------
-
-## 5. Practical exercise: validate a return receipt
-
-### Define the contract before writing the schema
-
-- Root object with required `receipt_id`, `status`, and `items`.
-- `receipt_id` is a nonempty string. `status` is `received` or `refunded`.
-- `items` is an array with at least one object. Each item has a nonempty `sku` and an `amount_minor` integer ≥ 0. Both are required.
-- An optional `issued_at` must satisfy `date-time` when present. `null` is not allowed for this field in the exercise.
-- Item objects are closed; the root is open for an additive top-level field.
-- The actual receipt ID must equal an expected one independently supplied by the test.
-
-### Starter template
-
-```python
-from jsonschema import Draft202012Validator, FormatChecker
-
-
-SCHEMA = {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    # TODO: declare the three root fields and required list.
-    # TODO: add the nested item schema and strictness only at that level.
-}
-
-
-def make_validator():
-    # TODO: check the schema, then use FormatChecker when building the validator.
-    raise NotImplementedError
-
-
-def diagnostics(validator, payload):
-    # TODO: return sorted (path, rule_name) pairs from iter_errors.
-    # Don't include response data or unrelated metadata in the report.
-    raise NotImplementedError
-
-
-def assert_requested_receipt(validator, payload, expected_id):
-    # TODO: reject contract errors first; compare identity only if safe to read.
-    raise NotImplementedError
-```
-
-### Plan cases before implementing the assertions
-
-| Scenario | Required evidence |
-|---|---|
-| Valid payload for R-104 | No schema error; independent expected ID matches |
-| New optional top-level Tracking field | Still schema-valid |
-| Empty `items` | Fails `minItems` for `/items` |
-| Second item's `amount_minor` is `"2500"` | Fails `type` at `/items/1/amount_minor` |
-| First item lacks `sku` and has an extra key | Both `required` and `additionalProperties` are reported at the item |
-| `issued_at = "yesterday"` | Fails `format` |
-| `issued_at = null` | Fails `type`, not an absent-field error |
-| Valid payload but ID R-105 when you requested R-104 | Schema succeeds; independent check fails |
-
-Use synthetic values. Start with one positive case, then change **one** constraint for each failure. The item with both issues is an exception designed to demonstrate aggregation. For each failure attach just the path, rule name, and the corresponding synthetic case label. Don't attach a customer's full raw body.
-
-**Expected submission:** your schema, tests for all eight cases, and a short explanation of why the root is open but items are closed. Include one example that passes the schema and fails an independent business check.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-Try these without checking the key first.
-
-### Multiple-choice questions
-
-**Q1. HTTP 200 and parseable JSON establish what?**  
-A. Correct business state · B. All contract requirements · C. Only those two checks · D. Correct values and IDs
-
-**Q2. Which statement about `properties` and `required` is true?**  
-A. All listed properties are mandatory · B. Required checks presence; property schemas check permitted values · C. They are interchangeable · D. Required always bans null
-
-**Q3. Which schema allows a present value to be either a string or JSON null?**  
-A. `type: string` · B. Remove required · C. `"type": ["string", "null"]` · D. Turn additional properties on
-
-**Q4. In a path `/items/1/quantity`, which item is failing?**  
-A. First · B. Second · C. Third · D. Last
-
-**Q5. Why not set `additionalProperties: false` everywhere?**  
-A. It disables type validation · B. It can reject harmless additive fields when those should be allowed · C. It makes fields optional · D. It stops JSON parsing
-
-**Q6. When a date-time format must be enforced, what should you do?**  
-A. Assume every validator enforces it · B. Remove the rule · C. Enable supported checks and test a known good and bad value · D. Cast the timestamp to string
-
-### Answer key
-
-1. **C.** HTTP and JSON parse checks say nothing by themselves about shape or business state.
-2. **B.** Presence is a different test from what a value is allowed to be.
-3. **C.** Explicitly name both permitted alternatives.
-4. **B.** Array indices start at zero.
-5. **B.** Strictness depends on the consumer and provider contract.
-6. **C.** Exercise the actual checker; the earlier example shows why a declaration alone is insufficient.
-
-### Conceptual interview questions
-
-1. A response changed `amount_minor` from integer to string. Walk through how you'd detect the regression and explain it to the API team using a minimal fixture.
-2. A deployment adds a root property and breaks many contract tests. How would you determine whether the API broke compatibility or the tests are stricter than the agreed contract?
-3. Tests say “all schemas valid,” but customers see the wrong receipt. What additional independent check would you write, and where should its expected ID come from?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 4 pass criteria
-
-- [ ] Show a parseable response whose schema validation fails and explain why.
-- [ ] Distinguish missing, null, invalid type, and unexpected field.
-- [ ] Identify the correct nested item using an error path.
-- [ ] Prove date-time checks reject a bad value when enabled.
-- [ ] Complete the receipt exercise, including a schema-valid but business-invalid case.
-- [ ] Score at least **5 out of 6** and explain all three open questions.
-
 ## Quick revision sheet
 
 | Concept | Remember |
@@ -417,7 +314,9 @@ A. Assume every validator enforces it · B. Remove the rule · C. Enable support
 | `iter_errors` | Examine all rule violations with useful paths |
 | Business oracle | Compare identity, amount, state, or evidence independently |
 
-**End of Lesson 4 -- JSON Schema Validation for SDET.**
-
 References: [jsonschema validation API](https://python-jsonschema.readthedocs.io/en/stable/validate/) · [JSON Schema object keywords](https://json-schema.org/understanding-json-schema/reference/object).
+
+[Open the assignment and quiz](Practice.md#lesson-4)
+
+[Previous](3_Authentication_and_Role_Coverage.md) · [Day 4 guide](README.md) · [Practice](Practice.md#lesson-4) · [Next](5_Negative_Functional_API_Testing.md)
 

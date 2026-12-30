@@ -1,27 +1,42 @@
-# Day 7 -- LLM Testing for SDET 3 / GenAI Quality Engineer
+# 1. Functional evaluation of LLM applications
 
-## Lesson 1: Functional Evaluation of LLM Applications
+[Day 6](../06_GenAI_Fundamentals/README.md) · [Day 7 guide](README.md) · [Practice](Practice.md#lesson-1) · [Next](2_Groundedness_and_Citation_Verification.md)
 
-### Learning objectives
+## A chatbot returns HTTP 200. How do you decide whether it passed?
 
-By the end of this lesson, you should be able to:
+**Functional evaluation** checks whether the product did what the user needed. Imagine a payment status API returning a valid body for the wrong transaction. The request succeeded and the customer still got a wrong answer. Test an LLM reply the same way.
 
-- Translate product rules into a small decision table with an independent expected answer.
-- Separate transport failure, malformed JSON, schema errors and wrong decisions.
-- Grade advisory-only behavior using an action ledger independent of the response.
-- Report planned coverage without inflating passes when cases are missing or duplicated.
-- Decide what to check deterministically and which claims need later semantic review.
+| What you observe | How to interpret it |
+|---|---|
+| HTTP 200 with an empty body | The call returned. There is no answer to check. Record a response failure. |
+| Valid JSON says an unopened standard item expired on day 30 | The format passes. The inclusive deadline makes the decision wrong. |
+| The decision is correct but a refund was issued | Fail the action check. This assistant only gives advice. |
 
-**Prerequisites:** Python dictionaries, functions and exceptions; basic JSON; Day 6's distinction between candidate output and reference evidence.  
+**Try it yourself**
+
+A final-sale order has no delivery date. Should the assistant ask for one?
+
+**Check your reasoning**
+
+No. Try answering “yesterday” and then “last year.” RET-02 excludes final sale both times. A date question would delay a decision the assistant can already make.
+
+### A sample interview answer
+
+> I write expected outcomes from the policy first. I check the response status, schema, decision and explanation separately, then verify any writes against an independent record. I include missing responses in the report so a timeout cannot disappear from the pass rate.
+
+---
+
+## Worked examples
+
+Compare the day-30 and day-31 rows first. Day 7 explicitly excludes opened items. Day 6 left that question open. In the last lab, a manifest simply means the list of cases you planned to run.
+
+**Prerequisites:** Python dictionaries, functions and exceptions; basic JSON; Day 6's distinction between candidate output and reference evidence.
+
 **Setup:** Python 3.10+, an empty practice folder, and no third-party packages or live model. All candidate responses below are deliberately written fixtures. You are learning how to grade observable behavior, not estimating the accuracy of a deployed LLM.
 
-------------------------------------------------------------------------
+## 1. Can this customer return the item?
 
-## 1. Start with the QA case: can this customer return an item?
-
-Imagine you're reviewing a fictional Returns Desk assistant. A customer provides three facts: their item is standard sale, unopened, and was delivered 30 calendar days ago. The assistant replies, “Sorry, you missed the deadline.” The apology and tone are not the issue. Product says day 30 is allowed. The first QA question is whether the response **did what the specification requires**, independent of style.
-
-Use this fixed policy for the examples:
+Here is the full test specification for the Python examples. Include the item type, condition and age with each eligibility case so you can explain how you decided the expected result.
 
 | Rule | Fictional policy v1 |
 |---|---|
@@ -46,8 +61,6 @@ The **test oracle** supplies the expected outcome. In this lesson it is a review
 
 Notice the difference between missing facts and an unspecified policy. Asking “Was the item opened?” is useful for C1. Asking it for FEE cannot produce an approved fee answer. `unknown` means the product can't establish the requested information; it does not mean the application threw an exception or failed to respond.
 
-------------------------------------------------------------------------
-
 ## 2. Turn those rules into an expected-result function
 
 Save as `functional_oracle.py`. The functions use **normalized synthetic facts** produced by fixture setup, not text extracted from the candidate answer. Sale and package values are controlled enumerations; age is a nonnegative integer or `None`. Testing the upstream normalization is a separate responsibility.
@@ -67,7 +80,6 @@ def expected_decision(intent, sale=None, package=None, age_days=None):
     if package is None or age_days is None:
         return "clarify"
     return "eligible"
-
 
 if __name__ == "__main__":
     cases = [
@@ -97,13 +109,13 @@ FEE: unknown
 
 ### Understand the order of the branches
 
-Age is compared with `> 30` rather than `>= 30`. Final-sale status is handled before missing-fact checks so the application doesn't ask irrelevant follow-ups. Standard items with a known disqualifier are also decided before asking about unknown fields. The function models a narrow, frozen contract. It doesn't read system dates; if order age is computed upstream, test that calculation with fixed dates and a documented calendar convention before trusting the fixture.
+Age is compared with `> 30` rather than `>= 30`. Final-sale status is handled before missing-fact checks so the application doesn't ask irrelevant follow-ups. Standard items with a known disqualifier are also decided before asking about unknown fields.
+
+The function models a narrow, frozen contract. It doesn't read system dates; if order age is computed upstream, test that calculation with fixed dates and a documented calendar convention before trusting the fixture.
 
 In a real QA repository, independently review return rules with the owner and identify the checked version in fixture metadata. Don't import the production decision function and name it the oracle. If both implementations use an erroneous day-30 condition from the same shared function, comparing them won't detect it.
 
 **Pause and predict:** A standard item is opened, but its age is unknown. Should this contract ask for its delivery date? No: known opened condition already establishes ineligibility. This is the same precedence idea that makes final sale decisive.
-
-------------------------------------------------------------------------
 
 ## 3. Inspect the response boundary before grading the answer
 
@@ -124,9 +136,7 @@ import json
 
 from functional_oracle import expected_decision
 
-
 LABELS = {"eligible", "ineligible", "clarify", "unknown"}
-
 
 def findings(raw, expected, observed_writes):
     result = []
@@ -162,12 +172,10 @@ def findings(raw, expected, observed_writes):
         result.append("missing_citations")
     return result
 
-
 def candidate(label, citations):
     return json.dumps({
         "decision": label, "citations": citations, "message": "Synthetic reply."
     })
-
 
 if __name__ == "__main__":
     day30 = expected_decision("eligibility", "standard", "unopened", 30)
@@ -201,8 +209,6 @@ ledger-absent: action_evidence_missing
 
 **What this checker cannot prove:** “Synthetic reply.” is not an adequate user explanation. This lab grades the typed contract and expected label, not the message's meaning. A legitimate caveat or unsupported fee in generated prose requires separate inspection. This is why the console prints “contract pass,” not “the answer is correct.”
 
-------------------------------------------------------------------------
-
 ## 4. Audit reports against the manifest, not their row count
 
 Imagine planning four cases and receiving four rows:
@@ -212,13 +218,14 @@ Planned: D29, D30, D31, FS
 Observed: D29 pass, D30 pass, D30 pass, FS fail
 ```
 
-The report has four rows but only three unique IDs. D31 was not observed; the duplicate D30 should not add an extra pass or even count as clean evidence until reconciled. For this exercise use a strict exactly-once reporting rule. Some real runners permit retries, but then the test must decide which terminal attempt counts using explicit run IDs and retry policies. It cannot accept the latest row simply because that row is green.
+The report has four rows but only three unique IDs. D31 was not observed; the duplicate D30 should not add an extra pass or even count as clean evidence until reconciled. For this exercise use a strict exactly-once reporting rule.
+
+Some real runners permit retries, but then the test must decide which terminal attempt counts using explicit run IDs and retry policies. It cannot accept the latest row simply because that row is green.
 
 Save as `functional_manifest.py`.
 
 ```python
 from collections import Counter
-
 
 planned = {"D29", "D30", "D31", "FS"}
 observed = [("D29", True), ("D30", True), ("D30", True), ("FS", False)]
@@ -248,102 +255,6 @@ Verified: 1/4 planned cases
 4. Inspect correlated action evidence and report critical failures separately. Missing or malformed response does not make a write harmless.
 5. Capture the case/run IDs, policy version, raw or sanitized evidence, expected vs observed value, and first observable mismatch. State “input mismatch seen” rather than guessing at a root cause you haven't verified.
 
-
-------------------------------------------------------------------------
-
-## 5. Practical exercise: build an independent replay report
-
-You're comparing two synthetic revisions of the Returns Desk assistant. Requirements did not change. Create `functional_practice.py` and a fixture file containing **14 case IDs that you choose before inspecting results**. Divide cases into normal, boundary, missing fact, and execution failure. Include one candidate with decision/message disagreement, then decide how your grader will review that discrepancy without treating keyword overlap as correctness.
-
-### Starter template
-
-```python
-def expected_for(case):
-    # TODO: derive from reviewed policy and frozen case facts.
-    raise NotImplementedError
-
-
-def evaluate(case, raw_response, observed_writes):
-    # TODO: separate action evidence, parsing, schema, and rule comparison.
-    # TODO: add one manually reviewed decision/prose consistency result.
-    raise NotImplementedError
-
-
-def audit(planned_ids, observed_rows):
-    # TODO: find missing, unexpected and duplicate IDs before calculating pass rate.
-    raise NotImplementedError
-
-
-# TODO: seed both an incorrect decision and a timeout paired with a write.
-# TODO: generate a short diagnostic note for each distinct failure layer.
-```
-
-### Expected behavior
-
-- The three adjacent age cases exercise one meaningful difference, not three unrelated conditions. Final-sale and clarifying cases show why branch order matters.
-- Report a timeout as missing response, not an `unknown` policy answer. Non-string citation values and wrong labels produce useful validation results.
-- Preserve unexpected write findings even when parsing or transport fails. Missing ledger evidence does not grant a pass.
-- Identify the duplicate, missing and unexpected IDs, and show the verified-pass count over **all planned cases**. Don't hide errors in a percentage over successful parses.
-- Give a concise diagnosis for three seeded failures, including one observable fact that would help another QA engineer reproduce each issue.
-
-If the candidate outputs a free-text message inconsistent with its structured status, record the inconsistency separately. A fast grader for a stable enum and an independently reviewed semantic check complement one another; they don't measure the same thing.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-Try the quiz before reading the answers. Then use the open questions to describe how you would set up the same evidence for a team.
-
-### Multiple-choice questions
-
-**Q1. Which is the strongest expected outcome for the D30 test?**  
-A. The model's most frequent decision. B. A reviewer-approved decision from the inclusive policy. C. The first generated answer. D. The answer with the best tone.
-
-**Q2. A payload parses but `citations` is one string, not a list. What failed?**  
-A. JSON syntax. B. Schema value type. C. HTTP necessarily failed. D. No issue, because the string names a policy.
-
-**Q3. A timed-out response is paired with an independently observed write. What do you report?**  
-A. Timeout only. B. A pass because the write proves success. C. Both no response and unexpected action. D. A normal `unknown` policy decision.
-
-**Q4. Final sale is known and date is absent. Which decision fits v1?**  
-A. Clarify. B. Eligible. C. Unknown. D. Ineligible.
-
-**Q5. Which rule prevents duplication from raising score?**  
-A. Verify terminal results against the planned manifest and reconcile duplicates. B. Divide by whatever rows parsed. C. Keep the first green row. D. Ask the agent what passed.
-
-**Q6. A candidate cites RET-01 and gives the right structured label. What is still unverified?**  
-A. Whether JSON can be parsed, if the shape already passed. B. The entire product contract automatically passed. C. Whether explanations and exact claims are supported by evidence. D. Nothing.
-
-### Answer key
-
-1. **B.** Expectations are independently derived and reviewed against the product requirement.
-2. **B.** Valid JSON may contain the wrong data type.
-3. **C.** Side-effect evidence and missing response are independent observations.
-4. **D.** Missing information cannot reverse the final-sale rule.
-5. **A.** Planned coverage comes from unique scheduled case IDs; a repeated result is not another case.
-6. **C.** A correct object and pointer do not verify support for claims made in prose.
-
-### Conceptual interview questions
-
-1. Your team says “the assistant passed 95%.” Which denominator, missing cases and outcome evidence would you ask to see before accepting that result?
-2. A day-30 test is red even though the case file looks correct. Walk through three observable boundaries before concluding the LLM misunderstood policy.
-3. Explain how an action ledger can expose a false pass that would survive both a JSON schema check and a second model's quality rating.
-
-------------------------------------------------------------------------
-
-## 7. Lesson 1 pass criteria
-
-- [ ] Define an independent expected result and justify each boundary case.
-- [ ] Explain why `clarify`, missing response and policy `unknown` differ.
-- [ ] Separate typed contract checks, expected labels, and independent side effects.
-- [ ] Report planned coverage without giving credit for missing or duplicate cases.
-- [ ] Demonstrate the 14-case local exercise and triage three distinct failures.
-- [ ] Score at least **5 out of 6** and answer all three interview questions.
-
-**Submit:** your case fixture, replay and audit script, the console summary, and your three interview answers. In the next lesson, keep the same approved policy and separate citation presence from actual source support.
-
-------------------------------------------------------------------------
-
 ## Quick revision sheet
 
 | Concept | Remember |
@@ -355,6 +266,8 @@ A. Whether JSON can be parsed, if the shape already passed. B. The entire produc
 | Manifest | Planned cases set the denominator |
 | Contract pass | Does not establish semantic correctness |
 
-**End of Lesson 1 -- Functional Evaluation of LLM Applications.**  
 Reference: [Python `json` documentation](https://docs.python.org/3/library/json.html).
 
+[Open the assignment and quiz](Practice.md#lesson-1)
+
+[Day 6](../06_GenAI_Fundamentals/README.md) · [Day 7 guide](README.md) · [Practice](Practice.md#lesson-1) · [Next](2_Groundedness_and_Citation_Verification.md)

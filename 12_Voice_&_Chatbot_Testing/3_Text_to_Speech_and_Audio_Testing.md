@@ -1,29 +1,52 @@
-# Day 12 · Lesson 03 — Text-to-Speech and Audio Delivery Testing
+# 3. Text-to-speech and audio delivery
 
-**Study block:** 60–75 minutes · **Level:** intermediate  
+[Previous](2_Speech_to_Text_Testing.md) · [Day 12 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_Multi_Turn_Conversational_Testing.md)
+
+## The synthesis API succeeded. Why did the customer hear only half the reply?
+
+**Text to speech (TTS)** turns written text into audio. A separate player delivers that audio to the caller. Think about a video that downloaded successfully but stopped playing halfway through. Check the content and the delivery timeline separately.
+
+| What you observe | How to interpret it |
+|---|---|
+| The planned text says “15” but the voice sounds like “50” | Check pronunciation with a listening test. A valid speech markup document cannot settle this. |
+| The service generated all audio but playback stopped early | Compare the expected end with the last played frame. Check for disconnect or cancellation. |
+| The caller interrupts and an old frame plays after cancellation was acknowledged | Match the frame to its reply ID. Check whether the player continued an obsolete reply. |
+
+**Try it yourself**
+
+A user finishes speaking at 200 ms. Audio is buffered at 450 ms and playback starts at 580 ms. What delay do you report?
+
+**Check your reasoning**
+
+End of speech to observed playback is 580 − 200 = 380 ms. Buffering took 250 ms from the same start. State where you measured playback before claiming what the caller heard.
+
+### A sample interview answer
+
+> I validate the words, the speech markup and the audio separately. I listen to critical numbers and names, measure playback delay and test interruption for stale audio. A successful synthesis response covers only one part of that path.
+
+---
+
+## Worked examples
+
+SSML is markup for how speech should sound. A frame is a small piece of audio. Track which reply produced each frame. The offline checks use timestamps and markup, so they cannot assess pronunciation.
+
 **Prerequisites:** IVR and STT boundaries. This lesson uses synthetic text, SSML and playback traces; the code does not synthesize or export actual audio.
-
-### Learning objectives
-
-- Distinguish response content, text-to-speech (TTS) rendering, delivery and audible playback.
-- Design checks for pronunciation, clipping, speaking rate, pauses, barge-in and tail latency.
-- Validate speech markup without treating well-formed markup as proof of good sound.
-- Build an audio playback evidence contract with explicit treatment of missing and interrupted outputs.
-
-------------------------------------------------------------------------
 
 ### Open the lab: trace an answer from words to the caller
 
 Use Python 3.10+ and an empty folder. The examples use plain text, local XML strings and fabricated playback events. No file contains a human recording, and the code doesn't synthesize or send audio. A real listening checklist below is a design for approved synthetic clips, not a requirement to use a hosted account.
 
-Think of a QA tester handing a correct script to a reader. The script says R-421 is in transit. The reader might pronounce a digit unclearly. Even a perfectly recorded line won't reach the listener if playback never starts. A passing test at one boundary cannot certify the next. Start with a known expected fact, then verify content selection, pronunciation/render quality, playback delivery, and the destination generation separately.
+Think of a QA tester handing a correct script to a reader. The script says R-421 is in transit. The reader might pronounce a digit unclearly. Even a perfectly recorded line won't reach the listener if playback never starts.
+
+A passing test at one boundary cannot certify the next. Start with a known expected fact, then verify content selection, pronunciation/render quality, playback delivery, and the destination generation separately.
 
 ### First predict the failing boundary
 
-The active order snapshot is IN_TRANSIT. Planned text correctly says “in transit,” a rendered clip exists, but there is no playback-start event before timeout. Which part of the suite should fail? The delivered voice response, not necessarily semantic grounding or synthesis. Report the missing playback distinctly, and don't enter a fake zero-millisecond latency in the percentile. If the rendered clip instead mispronounces an order digit, delivery can be green while intelligibility fails.
+The active order snapshot is IN_TRANSIT. Planned text correctly says “in transit,” a rendered clip exists, but there is no playback-start event before timeout. Which part of the suite should fail? The delivered voice response, not necessarily semantic grounding or synthesis.
+
+Report the missing playback distinctly, and don't enter a fake zero-millisecond latency in the percentile. If the rendered clip instead mispronounces an order digit, delivery can be green while intelligibility fails.
 
 In your test plan note what telemetry actually observes. A first buffered frame, audio played at the sink, and voice audible to a caller are different points. Use a declared observation boundary so a chart does not overclaim caller experience.
-------------------------------------------------------------------------
 
 ## 1. Use a cascade of oracles
 
@@ -43,11 +66,15 @@ Passing an automatic speech re-transcription check can help identify large conte
 
 Speech Synthesis Markup Language (SSML) is XML for expressing speech controls, such as breaks, pronunciation and alternate wording. W3C defines the language, but what a given engine, voice and product supports varies. Review the [W3C SSML specification](https://www.w3.org/TR/speech-synthesis11/) for semantics and a vendor’s [supported tags and voice availability](https://docs.aws.amazon.com/polly/latest/dg/supportedtags.html) for implementations.
 
-When an identifier contains letters/digits, do not assume generic number reading says the right values. In this experiment, choose a local service contract that allows `<sub alias="R four two one">R-421</sub>`, and use `<break time="250ms"/>` between clauses. A real voice may require a different pronunciation form. Escaping ampersands and angle brackets prevents invalid XML in normal templating; an allowlist stops unsupported tags from silently producing the wrong experience. Don't let arbitrary user text become markup; insert it as escaped text into a known template.
+Listen to how the selected voice reads `R-421`. This lab uses `<sub alias="R four two one">R-421</sub>` to request digit-by-digit speech and `<break time="250ms"/>` to request a pause. Check support for the actual voice you use.
+
+Build a known template with allowed tags. Escape text such as ampersands and angle brackets when inserting user input. This keeps it from changing the markup.
 
 ## 3. Hands-on: local markup and playback assertions
 
-Run this offline with Python 3.10+. Trusted synthetic strings are used to practice output checks. Parsing XML is a unit check, not a TTS or browser integration test.
+Trusted synthetic strings are used to practice output checks. Parsing XML is a unit check, not a TTS or browser integration test.
+
+Save as `speech_markup.py` and run `python speech_markup.py`.
 
 ```python
 import xml.etree.ElementTree as ET
@@ -89,19 +116,24 @@ assert timestamp(2, "audio_end") >= timestamp(2, "audio_start")
 
 ## 4. Build a listening checklist and technical debug path
 
-On each test clip, a reviewer should read the intended data separately, then listen at normal volume and playback speed. Record what they actually heard: spelled ID, status, any disputed word, final phrase, unexpected pauses, doubled speech and whether they could understand the fallback. Compare against expected tokens and record a pass or fail for each distinct dimension. For localized output, use a native or appropriately fluent reviewer for pronunciation and date/number meaning. Use multiple reviewers for ambiguous audio and preserve disagreement for adjudication.
+On each test clip, a reviewer should read the intended data separately, then listen at normal volume and playback speed. Record what they actually heard: spelled ID, status, any disputed word, final phrase, unexpected pauses, doubled speech and whether they could understand the fallback.
 
-If wording is wrong before synthesis, debug the response or template. If markup/wording is correct but pronunciation differs, inspect the voice/locale/engine and rendering capabilities. If a stored clip is correct but the caller receives clipped audio, inspect playback start, codec/buffering, event timestamps and last audible frame. If playback from an old turn resumes after cancellation, add generation-aware assertions and compare delivery traces with the session state. Split no-audio, delayed-audio, and canceled-turn metrics so averages cannot hide missing service.
+Compare against expected tokens and record a pass or fail for each distinct dimension. For localized output, use a native or appropriately fluent reviewer for pronunciation and date/number meaning. Use multiple reviewers for ambiguous audio and preserve disagreement for adjudication.
+
+If wording is wrong before synthesis, debug the response or template. If markup/wording is correct but pronunciation differs, inspect the voice/locale/engine and rendering capabilities. If a stored clip is correct but the caller receives clipped audio, inspect playback start, codec/buffering, event timestamps and last audible frame.
+
+If playback from an old turn resumes after cancellation, add generation-aware assertions and compare delivery traces with the session state. Split no-audio, delayed-audio, and canceled-turn metrics so averages cannot hide missing service.
 
 ## 5. Deeper lab: find a stale frame after cancellation
 
-In the first example a turn can start audio and then be interrupted. A late frame arriving after the system acknowledged cancellation is not the same as audio playing between the interruption request and acknowledgment. Use both timestamps and track them by generation. This toy fixture uses explicit conditions: after an acknowledged cancellation, no further audible frame may belong to that generation; no first audio by the deadline is timed out; a deliberately canceled turn is a separate outcome. The 600 ms example limit is invented, not a real telephony standard.
+In the first example a turn can start audio and then be interrupted. A late frame arriving after the system acknowledged cancellation is not the same as audio playing between the interruption request and acknowledgment. Use both timestamps and track them by generation.
+
+This toy fixture uses explicit conditions: after an acknowledged cancellation, no further audible frame may belong to that generation; no first audio by the deadline is timed out; a deliberately canceled turn is a separate outcome. The 600 ms example limit is invented, not a real telephony standard.
 
 Save as `playback_contract.py`:
 
 ```python
 from math import ceil
-
 
 def assess(turn, input_end, events, *, deadline, observed_at):
     first = cancel_request = cancel_ack = completed = None
@@ -134,7 +166,6 @@ def assess(turn, input_end, events, *, deadline, observed_at):
     else:
         state = "complete" if completed is not None else "started"
     return state, latency, cancellation_ms
-
 
 fixtures = [
     ("healthy", [(2, "audible_frame", 580), (2, "complete", 900)]),
@@ -178,22 +209,25 @@ observed first-frame p95=630 ms; n=4
 
 ### Pause and predict
 
-If the stale case's second frame is relabeled turn 3, the old turn is interrupted rather than stale. If `cancel_ack` is missing, the current simple audit won't prove stopping, although a cancellation request was submitted. Add a bounded missing-ack fixture rather than counting the absence as successful cancellation. A timeout and a later confirmed completion can both be true at their own observation times.
+If the stale case's second frame is relabeled turn 3, the old turn is interrupted rather than stale. If `cancel_ack` is missing, the current simple audit won't prove stopping, although a cancellation request was submitted.
+
+Add a bounded missing-ack fixture rather than counting the absence as successful cancellation. A timeout and a later confirmed completion can both be true at their own observation times.
 
 ### Extend the listening checklist with a small confidence rule
 
-Ask reviewers to write the ID and status they actually heard before revealing the intended text. Also score final-word audibility, pacing, and unwanted overlap. Run two reviews on ambiguous clips, preserve disagreements, and adjudicate against the expected identifiers. Don't average a wrong numeric slot into a high prosody score. For a mock incident, correlate this manual record with exact turn IDs and logs; a good-sounding artifact does not guarantee playback occurred to the intended caller.
-------------------------------------------------------------------------
+Ask reviewers to write the ID and status they actually heard before revealing the intended text. Also score final-word audibility, pacing, and unwanted overlap. Run two reviews on ambiguous clips, preserve disagreements, and adjudicate against the expected identifiers.
+
+Don't average a wrong numeric slot into a high prosody score. For a mock incident, correlate this manual record with exact turn IDs and logs; a good-sounding artifact does not guarantee playback occurred to the intended caller.
 
 ## 6. Guided exercises and solutions
 
-1. **Correct text, wrong digit spoken.**  
+1. **Correct text, wrong digit spoken.**
    **Solution:** compare SSML or normalized text to the intended ID, then listen to rendered and delivered audio separately. If rendering alone is wrong, fix pronunciation configuration or adopt an explicitly tested reading form.
-2. **Provider says render done, caller reports silence.**  
+2. **Provider says render done, caller reports silence.**
    **Solution:** require first-frame and playback evidence; inspect channel delivery. Do not record a spoken response as successful.
-3. **Sorted delays: `[450, 480, 650, 900, 1700]` ms.**  
+3. **Sorted delays: `[450, 480, 650, 900, 1700]` ms.**
    **Solution:** nearest-rank p95 is 1700 ms. Report the sample is tiny, the chosen method, and any excluded timeouts.
-4. **An interrupt clears text but old sound continues.**  
+4. **An interrupt clears text but old sound continues.**
    **Solution:** trace cancellation across generation IDs and prove old frames stop. Test interruption behavior independently of wording.
 
 ## 7. Interview questions and model answers
@@ -202,53 +236,7 @@ Ask reviewers to write the ID and status they actually heard before revealing th
 - **Why not use an ASR transcript as the only oracle?** It can miss pronunciation or clipping, and its errors can correlate with TTS. Use separate reviewer evidence and confirm the intended underlying data.
 - **Do you enforce p95 on all voices combined?** Use the overall view and key risk slices, including voice/locale. Keep first frame, completion and timeout states separate.
 
-------------------------------------------------------------------------
-
-## 8. Practical exercise: design a delivery contract and listening rubric
-
-Create `practice_tts.py`. Work from static synthetic text and events only.
-
-```python
-def grade_text(planned, policy_snapshot):
-    # TODO: verify required claims and critical IDs before markup assembly.
-    raise NotImplementedError
-
-
-def check_playback(turn, events, timing_contract):
-    # TODO: separate missing audio, late start, controlled interruption,
-    # stale output, and completed delivery. Return None for missing times.
-    raise NotImplementedError
-```
-
-**Acceptance:** Write eight synthetic cases across two locale groups: correct and incorrect status, spoken ID rendering control, missing audio, late audio, interrupted old turn, stale playback, and a clipped final phrase. Expected facts must be available independently of the spoken wording. Build a listening rubric with critical numbers, intelligibility and completeness of audio. Run with local observations only; label any actual listening as untested unless approved clip evidence exists. Include one required terminal event for cases that need successful completion. **Rubric:** semantic contract 25, timing/state tests 30, locale/listening 25, evidence and diagnosis 20. **Pass:** 80+, with no stale or missing playback labeled successful.
-
-## 9. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. What does well-formed SSML prove?** A. The caller heard it. B. The XML is structurally readable, not necessarily supported or audible. C. Every tag works in every voice. D. There is no content error.  
-**Q2. Correct rendered clip, no playback evidence: which remains unverified?** A. Whether the caller received the audio. B. Whether XML exists. C. Whether the source text has words. D. Whether unit testing can run.  
-**Q3. Where do you anchor first-audio latency in this lesson?** A. The end of caller speech. B. Midnight. C. Prompt start. D. Frame completion.  
-**Q4. No audible frame appears by the deadline. What do you enter for latency?** A. Zero. B. Mean. C. Timeout with unmeasured start latency. D. Maximum plus one.  
-**Q5. What makes a frame stale in the toy audit?** A. A frame in the new generation. B. A frame after old-generation cancellation was acknowledged for that same old generation. C. Any pause. D. Low volume.  
-**Q6. Why add manual listening?** A. To replace the business oracle. B. To accept any clip with correct markup. C. ASR can miss intelligibility or pronunciation defects. D. To remove the need for trace IDs.
-
-### Answer key
-
-1. **B.** Syntax validity isn't engine capability or delivered sound.
-2. **A.** Rendered and delivered outcomes are different boundaries.
-3. **A.** The measurement is end-of-input to first audible frame.
-4. **C.** Include the timeout as an outcome, not a fictitious measurement.
-5. **B.** New-generation playback can be legitimate after interruption.
-6. **C.** Calibrated human audio review catches problems that text may hide.
-
-### Conceptual interview questions
-
-1. Design oracles for a case where the correct order was spoken with a misleading digit pronunciation.
-2. How would you publish first-audio latency without hiding delivery failures?
-3. What trace shows barge-in stopped the old response rather than merely switching visible text?
-
-## Quick revision sheet and pass checklist
+## Quick revision sheet
 
 | Concept | Remember |
 |---|---|
@@ -259,10 +247,6 @@ def check_playback(turn, events, timing_contract):
 | Barge-in | Check request, acknowledgment and stale-generation behavior |
 | Listening | Verify digits, audibility, clipping and pacing independently |
 
-- [ ] Run both labs and distinguish render, first audio and completed playback.
-- [ ] Submit the synthetic trace validator and an intelligibility rubric.
-- [ ] Score **5/6** or better and explain the open interview questions.
+[Open the assignment and quiz](Practice.md#lesson-3)
 
-References: [W3C SSML specification](https://www.w3.org/TR/speech-synthesis11/) and [Amazon Polly supported SSML tags](https://docs.aws.amazon.com/polly/latest/dg/supportedtags.html).
-
-**End of Lesson 3 -- Text-to-Speech and Audio Delivery.**
+[Previous](2_Speech_to_Text_Testing.md) · [Day 12 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_Multi_Turn_Conversational_Testing.md)

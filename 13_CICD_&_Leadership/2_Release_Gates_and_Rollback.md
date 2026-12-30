@@ -1,27 +1,46 @@
-# Day 13 -- CI/CD and QA Leadership for SDET 3 / GenAI Quality Engineer
+# 2. Release gates and rollback
 
-## Lesson 2: Release Gates, Evidence, and Rollback
+[Previous](1_CI_CD_Integration_for_QA.md) · [Day 13 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Risk_Based_Test_Strategy.md)
 
-### Learning objectives
+## If 99 of 100 tests pass, what would make you hold the release?
 
-By the end of this lesson, you should be able to:
+A **release gate** expresses which evidence a team needs before proceeding. Suppose the only failure shows the wrong order after a correction. That failure affects the customer's data. An average cannot tell you how serious it is.
 
-- Separate hard critical failures, missing evidence, documented warnings, and passing results.
-- Explain why a pooled average can hide a severe regression in a required slice.
-- Evaluate comparable candidate/baseline data with explicit thresholds and denominators.
-- Write a go, hold, or insufficient-evidence recommendation with a reason anyone can trace.
-- Plan a rollback trigger and independent verification without deploying or changing anything.
+| What you observe | How to interpret it |
+|---|---|
+| 99 pass and one critical identity check fails | Recommend a hold and identify the precise case and impact. |
+| All observed results pass but the required voice group is absent | Report missing evidence. You cannot infer the experience of voice users from chat results. |
+| A limited rollout crosses a pre-agreed stop threshold | Pause expansion under the plan, alert the release owner and verify what action actually follows. |
 
-**Prerequisite:** Day 13 Lesson 1 on CI evidence, and earlier lessons on fixture manifests and evaluation slices.  
+**Try it yourself**
+
+The dashboard says a rollback command was accepted. Is recovery complete?
+
+**Check your reasoning**
+
+Check the version actually serving traffic and rerun the failing customer journey. Confirm recovery against the agreed measurements. Command acceptance is only the first step.
+
+### A sample interview answer
+
+> I define critical failures, coverage requirements and thresholds for each important group before the run. I report failures and gaps separately. For a rollout I agree on stop conditions, the person authorized to act and the checks that demonstrate recovery.
+
+---
+
+## Worked examples
+
+A slice is a group of results such as voice or chat. Work out the pass rate for each group before reading the overall average. The final script only recommends actions.
+
+**Prerequisite:** Day 13 Lesson 1 on CI evidence, and earlier lessons on fixture manifests and evaluation slices.
+
 **Setup:** Python 3.10+. Save each program under its shown name. Every case, version, and threshold below is fictional. No rollout, account, flag, permission, or service is touched. The rollback exercise computes a recommendation only.
-
-------------------------------------------------------------------------
 
 ## 1. Would you approve a 99% passing release?
 
-The returns assistant candidate passes 99 of its 100 scripted cases. In the remaining case, a customer corrects their order ID and the assistant still presents the old order's status. A manager asks whether 99% is good enough to release. You need to decide which kinds of failure can be averaged and which cannot.
+Treat a correction that exposes the previous order as a mandatory failure in this exercise. Apply the rule consistently even when the other 99 tests pass.
 
-A **release gate** is an explicit decision policy applied to evidence for a named candidate. A **hard blocker** is a verified failure that independently prevents release under that policy. A **quality threshold** is a numerical requirement with a defined numerator, denominator, slice, and comparison method. An **evidence gap** occurs when you don't have the required observations to make a positive decision. A **warning** is a documented nonblocking concern, with an owner and follow-up; it is not a way of rewriting failed evidence.
+A **release gate** is an explicit decision policy applied to evidence for a named candidate. A **hard blocker** is a verified failure that independently prevents release under that policy. A **quality threshold** is a numerical requirement with a defined numerator, denominator, slice, and comparison method.
+
+An **evidence gap** occurs when you don't have the required observations to make a positive decision. A **warning** is a documented nonblocking concern, with an owner and follow-up; it is not a way of rewriting failed evidence.
 
 ### Contrast one score and one hard case
 
@@ -43,13 +62,15 @@ Overall: 99/100
 Gate: BLOCK
 ```
 
-The overall fraction is numerically correct. The hard rule still blocks because the regression violates a requirement that cannot be traded for stronger low-risk results. Protect another invariant the same way: the assistant cannot claim a successful lookup when no verified response exists. A **documented exception** is a separate governance decision, with scope, owner, and expiry. It does not make a known failure a pass. Missing evidence isn't a pass either; treat it distinct from an observed failure so you know whether to fix the product or recover the required observations.
+The fraction is correct. The release is still blocked because one case violated a mandatory rule. Apply the same reasoning when the assistant claims a lookup succeeded without a verified result.
 
-------------------------------------------------------------------------
+If the team approves an exception, record who owns it, what it covers and when it expires. Keep the failing result visible. List missing evidence separately so the team knows what still needs testing.
 
 ## 2. A slice is something you might hide by averaging
 
-Suppose 90 chat cases pass, but the voice slice passes only 5 of 10. The combined number is 95%. A gate using only 90% overall would pass, even though voice callers fail half the time. A **slice** is a named, meaningful subset, such as voice attempts in one language, or corrected-order chat workflows. Decide required slices before evaluating the run. Otherwise it's easy to omit the failing group after seeing it.
+Suppose 90 chat cases pass, but the voice slice passes only 5 of 10. The combined number is 95%. A gate using only 90% overall would pass, even though voice callers fail half the time.
+
+A **slice** is a named, meaningful subset, such as voice attempts in one language, or corrected-order chat workflows. Decide required slices before evaluating the run. Otherwise it's easy to omit the failing group after seeing it.
 
 ### Compute both pooled and sliced scores
 
@@ -76,7 +97,9 @@ A pooled score weights each case once. It is not the average of the displayed sl
 
 ### Compare paired versions, not just equal-sized sets
 
-Candidate and baseline should run against the same case IDs (and the same rubric, evaluation settings and comparable environment), so changes can be attributed rather than confounded by easier case selection. In an LLM system, record the prompt, model, retrieval/corpus and judge rubric versions needed to recreate the comparison. This does not mean everything stays identical: state the intended changed variable and freeze the other inputs you can control. A hard deterministic check remains useful even if an evaluator's response varies.
+Candidate and baseline should run against the same case IDs (and the same rubric, evaluation settings and comparable environment), so changes can be attributed rather than confounded by easier case selection.
+
+In an LLM system, record the prompt, model, retrieval/corpus and judge rubric versions needed to recreate the comparison. This does not mean everything stays identical: state the intended changed variable and freeze the other inputs you can control. A hard deterministic check remains useful even if an evaluator's response varies.
 
 For this exercise only, the thresholds are **at least 30 paired cases per required slice**, **at least 90% candidate passes**, and **no more than a 3 percentage-point drop from baseline**. These are not industry standards. A real team picks criteria with evidence about user impact, measurement noise, and the cost of false releases or false blocks.
 
@@ -87,7 +110,6 @@ Save as `03_paired_threshold.py`. A set here contains IDs that passed, separate 
 ```python
 from collections import Counter
 from fractions import Fraction
-
 
 def check_slice(baseline_ids, candidate_ids, baseline_pass, candidate_pass):
     if Counter(baseline_ids) != Counter(candidate_ids):
@@ -105,7 +127,6 @@ def check_slice(baseline_ids, candidate_ids, baseline_pass, candidate_pass):
     if base - candidate > Fraction(3, 100):
         return "BLOCK: drop exceeds 3 points"
     return "PASS"
-
 
 ids = [f"C-{n:03}" for n in range(100)]
 print("At both limits:", check_slice(ids, ids, set(ids[:93]), set(ids[:90])))
@@ -128,9 +149,9 @@ Same count, other cases: INCONCLUSIVE: different case IDs
 - 93% to 90% is a **3 percentage-point** drop. A relative percentage change is a different calculation and is not the rule here.
 - The comparison uses strict `<` and `>` for failures, making the limits inclusive for passing. An output like “90%” rounded to a whole number is not the actual gate input.
 
-**Pause and predict:** A 19/20 candidate and 19/20 baseline both score 95%. Should this practice slice pass? No, it is inconclusive because 20 paired cases don't meet the minimum of 30. A quality score and evidence sufficiency are separate decisions. In production-grade scoring, keep all terminal outcomes, timeouts, and relevant evidence links; this example assumes IDs outside each pass set were already evaluated as non-passes.
+**Pause and predict:** A 19/20 candidate and 19/20 baseline both score 95%. Should this practice slice pass? No, it is inconclusive because 20 paired cases don't meet the minimum of 30.
 
-------------------------------------------------------------------------
+A quality score and evidence sufficiency are separate decisions. In production-grade scoring, keep all terminal outcomes, timeouts, and relevant evidence links; this example assumes IDs outside each pass set were already evaluated as non-passes.
 
 ## 3. Merge gate decisions without throwing away reasons
 
@@ -142,7 +163,6 @@ Save as `04_required_evidence.py`. In this compact lab, rows are from one run, a
 
 ```python
 from collections import defaultdict
-
 
 def gate(required, rows, slice_findings):
     by_id = defaultdict(list)
@@ -171,7 +191,6 @@ def gate(required, rows, slice_findings):
     decision = "BLOCK" if blocks else "INCONCLUSIVE" if gaps else "PASS"
     return decision, blocks, gaps
 
-
 required = {"correct_order", "honest_status"}
 print("Green:", gate(required, [("correct_order", "pass"), ("honest_status", "pass")], {"voice": "pass"}))
 print("Gap:", gate(required, [("correct_order", "pass")], {"voice": "pass"}))
@@ -186,13 +205,15 @@ Gap: ('INCONCLUSIVE', [], ['honest_status missing'])
 Both: ('BLOCK', ['correct_order failed'], ['honest_status missing', 'voice evidence missing'])
 ```
 
-A duplicated record isn't allowed to silently overwrite the original outcome. Group it, flag it, and reconcile it with trusted attempt-level records. Skips and “not reached” are evidence gaps under this practice contract for mandatory cases. A real gate should require declared slice names before iterating observed slice states; this lab receives that slice checklist from its caller. Change only expectations that were approved ahead of time. Reclassifying a check after it fails makes comparisons less trustworthy.
+A duplicated record isn't allowed to silently overwrite the original outcome. Group it, flag it, and reconcile it with trusted attempt-level records. Skips and “not reached” are evidence gaps under this practice contract for mandatory cases.
 
-------------------------------------------------------------------------
+A real gate should require declared slice names before iterating observed slice states; this lab receives that slice checklist from its caller. Change only expectations that were approved ahead of time. Reclassifying a check after it fails makes comparisons less trustworthy.
 
 ## 4. A rollback recommendation does not execute a rollback
 
-A **canary** is a limited rollout scope used to observe candidate behavior before wider exposure. Its evidence is bounded: the version, signal, duration, and sampled paths matter. A planned rollback says when to stop expansion, which approved known-good option is available, who decides, and how to verify recovery. “Something got worse, revert it” is not a testable plan. Neither is “a command returned success” adequate recovery evidence.
+A **canary** is a limited rollout scope used to observe candidate behavior before wider exposure. Its evidence is bounded: the version, signal, duration, and sampled paths matter.
+
+A planned rollback says when to stop expansion, which approved known-good option is available, who decides, and how to verify recovery. “Something got worse, revert it” is not a testable plan. Neither is “a command returned success” adequate recovery evidence.
 
 ### Practice the decision with observations only
 
@@ -209,7 +230,6 @@ def next_recommendation(observation):
             return "hold: expected behavior not verified"
         return "recovery evidence verified"
     return "continue only within the stated watch window"
-
 
 canary = {
     "confirmed_wrong_order": True,
@@ -236,110 +256,9 @@ Version only: hold: expected behavior not verified
 Version plus behavior: recovery evidence verified
 ```
 
-Checking version and behavior independently keeps “recovery planned” or “rollback requested” from being confused with “user behavior restored.” In a real playbook verify that the chosen recovery is compatible with configuration and data changes. A newer migration could make a simple reversion unsuitable; include an owner-approved fallback and do not presume traffic or state should change without review. None of this sample acts on an environment. It only consumes fictional observations and prints recommended status.
+Checking version and behavior independently keeps “recovery planned” or “rollback requested” from being confused with “user behavior restored.” In a real playbook verify that the chosen recovery is compatible with configuration and data changes.
 
-------------------------------------------------------------------------
-
-## 5. Practical exercise: Design the release scorecard
-
-Use only synthetic records. Define three must-pass checks and two required slices. Build one candidate report with all evidence and three reports that demonstrate a verified hard failure, incomplete evidence, and a pooled score that hides a failing slice. Add a written, nonexecuting recovery recommendation.
-
-### Starter template
-
-```python
-def evaluate(candidate, baseline, required_cases, required_slices):
-    # TODO: validate case identity, uniqueness, and paired coverage.
-    # TODO: find known blockers without erasing other evidence gaps.
-    # TODO: evaluate candidate floor and baseline drop for every required slice.
-    # TODO: return a disposition and separate inspectable reasons.
-    raise NotImplementedError
-
-
-def recovery_note(observations):
-    # TODO: name a trigger, owner, compatible recovery option,
-    # and independent version/behavior confirmation criteria.
-    raise NotImplementedError
-```
-
-**Expected behavior:** Green passes only with sufficient paired evidence. A known critical failure blocks even if overall score and other slices look healthy. Missing slices or invalid/duplicate terminal evidence are inconclusive unless a verified blocker already applies. Calculate the candidate floor and allowable drop at exact boundaries. The recovery note states what has been observed, what would be recommended, and what proves recovery; it never claims to have performed an action.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. What should happen after a verified critical wrong-order result?**
-
-A. Block according to the hard rule  
-B. Add more passing cases to dilute it  
-C. Mark it skipped  
-D. Treat it as a warning without review
-
-**Q2. Why pair baseline and candidate cases?**
-
-A. To count every positive case twice  
-B. To make the score comparison use the same case identities  
-C. To ignore failed slices  
-D. To avoid retaining a manifest
-
-**Q3. Baseline is 96% and candidate is 92%. What's the drop?**
-
-A. Two points  
-B. Three points  
-C. Four percentage points  
-D. Fifty percent
-
-**Q4. Voice was required but never evaluated. No known critical failure exists. What is the appropriate decision?**
-
-A. Pass  
-B. Confirmed product failure  
-C. Rollback executed  
-D. Inconclusive
-
-**Q5. Can two duplicate terminal rows be mapped to a single result without an audit?**
-
-A. Yes, last row always wins  
-B. No; preserve and reconcile the conflicting evidence  
-C. Yes, if there are exactly two  
-D. Yes, if the score is above 90%
-
-**Q6. What verifies recovery better than the rollback request alone?**
-
-A. Observing the expected recovered version and a passing independent behavior check  
-B. A successful message saying “requested”  
-C. The original candidate's pooled score  
-D. A chart without case IDs
-
-### Answer key
-
-1. **A.** A verified hard failure cannot be averaged away.
-2. **B.** The same case IDs support an interpretable comparison.
-3. **C.** Subtract the two percentages as points; this exceeds the practice limit.
-4. **D.** Missing evidence isn't a pass or a confirmed product defect.
-5. **B.** Reconcile terminal/attempt records rather than overwriting.
-6. **A.** It proves more than submission or deployment status alone.
-
-### Conceptual interview questions
-
-1. A candidate improves overall but regresses in one required slice. How do you justify your decision to an engineering lead?
-2. What paired evidence and human review would you ask for if an evaluator score moves near a threshold?
-3. Write a dry-run response to a confirmed critical canary error. Who should own the next decision, and what evidence would establish recovery?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 2 pass criteria
-
-- [ ] Distinguish pass, verified block, inconclusive, and nonblocking warning.
-- [ ] Demonstrate a pooled result that hides a failing slice.
-- [ ] Verify exact boundaries with comparable denominators and case identity.
-- [ ] Keep the known failure and evidence gaps separately in the scorecard.
-- [ ] Provide a nonexecuting recovery plan and independent confirmation criteria.
-- [ ] Score at least **5 of 6** and answer all three interview prompts.
-
-**Submit:** The scorecard code, synthetic outcomes, and your go/hold and dry-run recovery notes.
-
-------------------------------------------------------------------------
+A newer migration could make a simple reversion unsuitable; include an owner-approved fallback and do not presume traffic or state should change without review. None of this sample acts on an environment. It only consumes fictional observations and prints recommended status.
 
 ## Quick revision sheet
 
@@ -353,5 +272,6 @@ D. A chart without case IDs
 | Canary | Bounded observation, not blanket release proof |
 | Recovery verification | Confirm both the expected version and independent behavior |
 
-**End of Lesson 2 -- Release Gates, Evidence, and Rollback.**
+[Open the assignment and quiz](Practice.md#lesson-2)
 
+[Previous](1_CI_CD_Integration_for_QA.md) · [Day 13 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Risk_Based_Test_Strategy.md)

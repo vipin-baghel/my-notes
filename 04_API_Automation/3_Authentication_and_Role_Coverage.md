@@ -1,30 +1,51 @@
-# Day 4 -- REST API Automation for SDET 3 / GenAI Quality Engineer
+# 3. Authentication and role coverage
 
-## Lesson 3: Authentication and Role Coverage
+[Previous](2_Python_Requests.md) · [Day 4 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_JSON_Schema_Validation.md)
 
-### Learning objectives
+## How do you test the difference between “not signed in” and “not allowed”?
 
-By the end of this lesson, you should be able to:
+**Authentication** checks who the caller is. **Authorization** decides what that identity may do. In this fictional receipt app, change one fact per case so you know which rule you exercised. The status choices below belong to the exercise.
 
-- Explain authentication and authorization without treating them as synonyms.
-- Predict the difference between a missing identity, a denied role, and an allowed role requesting a missing order.
-- Write a small decision table with multiple approved, equivalent roles.
-- Assert exact status, stable error code, header behavior, and a suitable response shape.
-- Keep identity setup and test reporting independent so an authentication failure is not misreported as role coverage.
-- Explain which conclusions an offline fake can and cannot support.
+| What you observe | How to interpret it |
+|---|---|
+| No recognized identity asks for RC-101 | Expect 401, the documented challenge and no receipt data. |
+| A recognized catalog user asks for the same receipt | Expect 403 because this role cannot read receipts. |
+| A receipt reader asks for RC-101 | Expect 200 and the correct receipt. This confirms the record exists for the positive case. |
 
-**Prerequisite:** Python dictionaries and functions; Day 4 Lessons 1–2 on REST responses and client setup.  
-**Setup:** Python 3.10+. The two worked examples are standard-library scripts. No packages, model account, web server, token, or network are needed.
+**Try it yourself**
+
+Why use a known existing receipt when testing the role restriction?
+
+**Check your reasoning**
+
+If the receipt is missing, the app may reject the request on a different path. Keeping the same known record makes the role difference easier to interpret.
+
+### A sample interview answer
+
+> I prepare a matrix of approved test identities, allowed actions and known records. I check one permitted case, missing identity, a role without permission and a missing receipt separately. I verify both the error contract and absence of receipt data on denial.
+
+---
+
+## Worked examples
+
+The scripts use named synthetic identities and in-memory role decisions. They demonstrate the matrix. They cannot verify a deployed sign-in service. Follow the API’s documented disclosure policy when deciding what to expect.
+
+**Prerequisites** — Python dictionaries and functions; Day 4 Lessons 1–2 on REST responses and client setup.
+
+**Setup** — Python 3.10+. The two worked examples are standard-library scripts. No packages, model account, web server, token, or network are needed.
 
 Open an empty practice folder. Run each example in its own file. Copy the Python blocks, not the terminal commands or expected output. The lesson uses fake fixture names and explicitly documented classroom roles. It does not verify credentials, exercise a real permissions system, or make requests.
-
-------------------------------------------------------------------------
 
 ## 1. Two questions, in the right order
 
 Imagine a training center with a reception desk and a records room. The receptionist first checks **who you are** using your approved identity record. Then the records-room clerk checks **what your assigned job permits**. Knowing your identity doesn't automatically mean you're allowed to inspect an order. Likewise, “the record doesn't exist” is a different answer from “your job doesn't let you see records.”
 
-An API calls the first decision **authentication**. It establishes that the presented credential is acceptable for that service. The second decision is **authorization**. It determines whether the recognized caller is permitted to perform the requested operation. A **role** groups permissions, such as reading a receipt in the classroom mock. A **credential** is what a service uses to establish the identity; a role is a property assigned to that identity. The two are related, but a credential and a permission are not interchangeable.
+A **credential** supplies evidence of identity. A **role** groups permissions for that identity.
+
+- Authentication checks whether the supplied identity is recognized.
+- Authorization checks whether that identity may perform this action.
+
+Use the same known receipt in both role cases. That way the expected change comes from the caller’s permissions.
 
 ### QA example: a test that claims too much
 
@@ -40,8 +61,6 @@ Think of the decisions as separate gates:
 ```
 
 This order is the contract for this lesson, not a universal HTTP decision tree. Some APIs deliberately use a different public response for certain protected resources. An expected result must come from the product's documented behavior, not a guess about internal architecture.
-
-------------------------------------------------------------------------
 
 ## 2. Decide which status, code, and body to expect
 
@@ -65,14 +84,12 @@ Save as `01_identity_then_role.py`.
 ```python
 ALLOWED_ROLES = {"receipt-reader", "support-reader"}
 
-
 def decision(recognized, role):
     if not recognized:
         return "IDENTITY_REQUIRED"
     if role not in ALLOWED_ROLES:
         return "ROLE_NOT_ALLOWED"
     return "READ_ALLOWED"
-
 
 print(decision(False, None))
 print(decision(True, "catalog-viewer"))
@@ -96,8 +113,6 @@ READ_ALLOWED
 
 **Pause and predict:** What does `decision(False, "receipt-reader")` return? It still returns `IDENTITY_REQUIRED`. A role value passed to this classroom function does not, by itself, establish an authenticated identity.
 
-------------------------------------------------------------------------
-
 ## 3. Convert a role table into a small repeatable suite
 
 For this fictional reader, both approved reading roles get identical status and the same allowed receipt representation. The `catalog-viewer` is a provisioned, recognized fixture whose ordinary responsibility excludes this action. The expired fixture's state is set in the fake before the test runs; the exercise does not create or edit a credential.
@@ -120,12 +135,10 @@ Save as `02_receipt_role_matrix.py`.
 ```python
 from dataclasses import dataclass
 
-
 @dataclass(frozen=True)
 class IdentityFixture:
     role: str
     current: bool = True
-
 
 IDENTITIES = {
     "receipt-training-account": IdentityFixture("receipt-reader"),
@@ -136,10 +149,8 @@ IDENTITIES = {
 READ_ROLES = {"receipt-reader", "support-reader"}
 RECEIPTS = {"RC-101": {"receipt_id": "RC-101", "state": "ready"}}
 
-
 def error(code):
     return {"error": {"code": code}}
-
 
 def read_receipt(identity_name, receipt_id):
     identity = IDENTITIES.get(identity_name)
@@ -153,7 +164,6 @@ def read_receipt(identity_name, receipt_id):
     if record is None:
         return 404, {}, error("RECEIPT_NOT_FOUND")
     return 200, {}, dict(record)
-
 
 CASES = [
     ("anonymous", None, "RC-101", 401, "AUTH_REQUIRED"),
@@ -205,8 +215,6 @@ missing-receipt: 404 RECEIPT_NOT_FOUND
 
 **Pause and predict:** What if support-reader and receipt-reader both return `200`, but support-reader returns RC-999? The identity and role checks appear to pass, yet the success body violates the contract. A test asserting only status would miss that regression.
 
-------------------------------------------------------------------------
-
 ## 4. Make the test reliable outside the decision table
 
 **Identity isolation.** In a real approved QA setup, create independent clients or request contexts for independently provisioned roles. Do not flip a default identity on a shared long-lived client and hope the earlier role is restored. Keep anonymous checks separate from recognized-account checks. If using fixtures, prefer a fresh or isolated client wherever the identity can change.
@@ -217,102 +225,12 @@ missing-receipt: 404 RECEIPT_NOT_FOUND
 
 ### Guided practice with solutions
 
-1. **The role checks aren't comparable.** Both scenarios expect denial; the viewer gets `401`, and the reader sees a missing receipt.  
+1. **The role checks aren't comparable.** Both scenarios expect denial; the viewer gets `401`, and the reader sees a missing receipt.
    **Solution:** Repair test setup first. Compare a recognized viewer and approved reader against the same existing receipt; expect different documented outcomes.
-2. **An error response also contains a receipt state.**  
+2. **An error response also contains a receipt state.**
    **Solution:** Check the documented error envelope and absence of receipt fields, not just the status. The expected error body in this lab does not carry business records.
-3. **A recognized user can view the catalog. Does that prove it can read receipts?**  
+3. **A recognized user can view the catalog. Does that prove it can read receipts?**
    **Solution:** No. Document access per action. Reuse role names where appropriate, not the permission conclusions from unrelated endpoints.
-
-------------------------------------------------------------------------
-
-## 5. Practical assignment: receipt summary role matrix
-
-Implement a separate fake for a `receipt_summary` function. Assume the two approved reading roles receive the same summary; catalog is recognized but not permitted for this action. Fill the TODOs yourself.
-
-### Starter template
-
-Save as `03_practice_receipt_summary.py`.
-
-```python
-ROLES = {
-    "summary-training-reader": "receipt-reader",
-    "summary-training-support": "support-reader",
-    "summary-training-catalog": "catalog-viewer",
-}
-ALLOWED = {"receipt-reader", "support-reader"}
-SUMMARIES = {"RC-202": {"receipt_id": "RC-202", "item_count": 2}}
-
-
-def receipt_summary(identity_fixture, current, receipt_id):
-    # TODO: Return status, headers and a body for the four contract branches.
-    # Keep current=False a known synthetic state, not real credential handling.
-    raise NotImplementedError
-
-
-def run_matrix():
-    # TODO: Build unique case IDs; include two approved roles on RC-202.
-    # TODO: Assert exact contract results and print only sanitized outcomes.
-    raise NotImplementedError
-
-
-if __name__ == "__main__":
-    print("Starter loaded: implement the TODOs, then call run_matrix().")
-```
-
-The unmodified starter prints the single line shown in `print`. When you implement the missing functions, replace that line with `run_matrix()`.
-
-### Acceptance criteria
-
-- Anonymous and designated expired fixtures return `401 AUTH_REQUIRED` with the documented classroom challenge `Bearer realm="summary-training"`.
-- Recognized catalog role gets `403 ROLE_FORBIDDEN` on RC-202.
-- Receipt-reader and support-reader both get `200` and exactly the expected summary. Assert the literal body, not only equality between the two roles.
-- An approved reader gets `404 RECEIPT_NOT_FOUND` on one known missing fixture ID.
-- Every denial omits receipt fields; each case prints only label, status and stable code. Rerunning in a different order produces the same results by case ID.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-1. Which question does authentication answer?  
-   A. Is the returned total correct? B. Is this identity recognized? C. Is this action permitted? D. Does the receipt exist?
-2. Which case specifically exercises role refusal in the worked lab?  
-   A. Anonymous. B. Expired. C. Recognized catalog role. D. Approved reader with missing receipt.
-3. What belongs to the `401` contract here?  
-   A. Receipt state. B. `WWW-Authenticate` challenge. C. A successful JSON receipt. D. A role change.
-4. Both readers return `200`. What additional check matters?  
-   A. Correct allowed representation. B. Require identical identities. C. Log both credentials. D. Ignore wrong receipt IDs.
-5. A valid reader fixture cannot be provisioned. How should the run be reported?  
-   A. Role denial passed. B. Treat viewer as reader. C. Setup blocked/incomplete. D. Convert it to `404`.
-6. Why use the same existing receipt in the role comparison?  
-   A. To reduce unrelated changes. B. It proves all roles have all permissions. C. It hides state bugs. D. It replaces a positive control.
-
-### Answer key
-
-1. **B.** Identity recognition precedes the permission decision. C is authorization.
-2. **C.** That identity is established and its role lacks this documented permission.
-3. **B.** The challenge is response metadata; it does not grant access.
-4. **A.** A matching status cannot establish that the correct record or allowed fields were returned.
-5. **C.** Missing setup means the role branch was not validated.
-6. **A.** Holding the record fixed makes role the difference under test and clarifies why the result changed.
-
-### Open interview questions
-
-1. Walk through `401`, `403` and `404` in this lesson, and explain why a public `404` is not universally proof that a resource never existed.
-2. How would you demonstrate two different role fixtures have equivalent read coverage without claiming broad role equivalence or logging credentials?
-3. The role matrix passes locally, but the designated test reader cannot be established in approved QA. What conclusions remain useful, and what evidence is still missing?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 3 pass checklist
-
-- [ ] I can explain identity and permission with my own example.
-- [ ] I ran both worked scripts and reproduced their output.
-- [ ] My separate summary matrix checks all six rows, including equivalent allowed roles and error bodies.
-- [ ] I treat provisioning failures as incomplete coverage, not successful role denials.
-- [ ] I answered at least five of six MCQs and can explain all three open questions.
 
 ## Quick revision sheet
 
@@ -324,4 +242,8 @@ The unmodified starter prints the single line shown in `print`. When you impleme
 | Denial contract | Numeric status plus documented shape | Stable error code, headers, no receipt fields |
 | Positive control | Known good request using same test record | Expected success with correct representation |
 | Safe report | Publish results, not credentials | Case ID, status, stable code, setup classification |
+
+[Open the assignment and quiz](Practice.md#lesson-3)
+
+[Previous](2_Python_Requests.md) · [Day 4 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_JSON_Schema_Validation.md)
 

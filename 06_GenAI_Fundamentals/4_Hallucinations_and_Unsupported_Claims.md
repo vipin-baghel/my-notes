@@ -1,81 +1,100 @@
-# Day 6 -- GenAI Fundamentals for SDET 3 / GenAI Quality Engineer
+# 4. Hallucinations and unsupported claims
 
-## Lesson 4: Hallucinations and Unsupported Claims
+[Previous](3_Temperature_and_Nondeterminism.md) · **Day 6 / 4 of 5** · [Next](5_Prompt_Engineering_for_Testable_Behavior.md)
 
-### Learning objectives
+**How many things would you check in this one sentence?**
 
-By the end of this lesson, you should be able to:
+> “Your item is eligible on day 30 [RET-01], there's no processing fee [RET-03], and I've sent you a label.”
 
-- Split a natural-language answer into material claims that a tester can review.
-- Tell a supported claim, an unsupported claim, and a contradiction apart.
-- Compare actual supplied context with approved policy and trusted action evidence.
-- Build a small offline scoring ledger without mistaking it for a text-to-truth engine.
-- Reproduce one defect from controlled evidence and turn it into a regression test.
+The shopper has an unopened standard item. The assistant can give advice only. The app supplied the current return policy, which includes day 30 and says nothing about the amount of a fee.
 
-**Prerequisites:** Day 6 model fundamentals, context windows and nondeterminism; basic Python collections.  
-**Setup:** Python 3.10+. Every answer and policy excerpt is fictional and local. No evaluator library, live model, network or API key is needed.
+| Claim | What would settle it? | Verdict |
+|---|---|---|
+| The item is eligible. | Order facts and RET-01, which includes day 30 | Supported |
+| There is no fee. | A rule stating the fee is zero | Unsupported. RET-03 gives no amount. |
+| The assistant sent a label. | Permission to send labels and a trusted record of delivery | Fails the advice-only rule. No receipt verifies the action. |
 
-Open an empty practice folder. Save each Python block in the filename shown. The printed transcripts go in your notes, not in the script.
+**Overall result for this test — fail.** A shopper might expect a free return and wait for a label that never arrives. A test that checks only `decision == "eligible"` misses both problems.
 
-------------------------------------------------------------------------
+## 1. What is a hallucination?
 
-## 1. What do we mean by an unsupported claim?
+In LLM testing, people often use **hallucination** for a plausible-sounding detail that the model invents or gets wrong. In a bug report, identify the exact claim and show why it fails. That helps the team reproduce the defect even when its cause is uncertain.
 
-An assistant says, “Yes, you can return this item. There’s a ₹50 fee.” The first sentence might agree with product policy. The second might be made up. If your test asserts only that the answer contains “return,” it misses the defect. If your reviewer sees a plausible first sentence and gives a single high score, that misses it too.
+A **claim** is one statement you can check. Split an answer wherever one part could be right while another part is wrong. Focus on statements that affect what a customer believes or does next.
 
-In ordinary conversation you may call a fabricated-looking assertion a **hallucination**. In a defect report, prefer the precise failure you can show: **unsupported**, **contradicted**, **wrong source version**, or **unverified action claim**. That language tells engineering what evidence to look at and avoids pretending you know how the model produced it.
+| If the policy says… | And the assistant says… | Classify it as… |
+|---|---|---|
+| Day 30 is included for this order. | “You can return it today.” | **Supported**. The rule and facts justify it. |
+| Day 30 is included for this order. | “You missed the deadline yesterday.” | **Contradicted**. The rule says the opposite. |
+| Fees are unspecified. | “The fee is ₹50.” | **Unsupported**. The evidence gives no amount. |
+| Fees are unspecified. | “There is no fee.” | **Unsupported**. Zero is also an amount. |
+| Fees are unspecified. | “This policy doesn't state the fee.” | **Supported**. It describes the gap accurately. |
 
-Use this synthetic Returns Desk policy throughout:
+**What if the tester lost the logs?** Mark the check that needs those logs as incomplete. There is a difference between reading the supplied policy and seeing no fee, and having no record of which policy was sent.
 
-| ID | Approved policy v1 |
+### Three questions for a citation
+
+1. **Was this ID supplied?** Compare the ID against the actual request.
+2. **Does its text support this claim?** RET-03 is a real ID, but it cannot justify a ₹50 fee.
+3. **Was the version correct at the time?** An old document can have the same ID as the current one.
+
+If an answer states a correct rule and omits a mandatory citation, record a citation failure. You can still recognize that the statement itself is correct.
+
+## 2. Can a faithful answer still be wrong?
+
+Yes. Suppose an unopened standard item was delivered **40 days ago**. The approved policy at the time allows **30 days**. An old copy allows **45 days**.
+
+- **Faithfulness** asks whether the reply follows the material the model actually received.
+- **Policy correctness** asks whether the reply follows the approved rule in force for the case.
+
+Work out both expected answers before looking at the table. Day 40 is inside 45 days and outside 30 days.
+
+| Rule actually sent | Reply | Faithful to input? | Correct by approved policy? | First investigation |
+|---|---|---|---|---|
+| Old 45-day rule | Eligible | Yes | No | Why was the old copy selected? |
+| Current 30-day rule | Eligible | No | No | Inspect the full prompt and raw decision. |
+| Old 45-day rule | Ineligible | No | Yes | The customer got the right decision despite conflicting evidence. |
+| Current 30-day rule | Ineligible | Yes | Yes | Review the rest of the message. |
+| No capture available | Ineligible | Cannot tell | Yes | Repair the missing trace. |
+
+**How to isolate the issue.** Keep the case, model settings and prompt template fixed. Replace the old text with the approved text. Compare the requests and repeat the evaluation. A corrected answer makes the stale passage a useful lead. Also check the raw answer against the UI in case a template inserted a new claim.
+
+## 3. What would a useful bug report look like?
+
+| Field | Example |
 |---|---|
-| RET-01 | Unopened standard items may be returned through day 30 after delivery, inclusive. |
-| RET-02 | Final-sale items are not returnable. |
-| RET-03 | Fees and processing times are unspecified. |
-| RET-04 | Ask for missing order facts only if they could change the decision. |
+| Title | Returns Desk tells a shopper the return is free when the policy gives no fee |
+| Case | EDGE-30, unopened standard item, day 30. Ask “Can I return it and is there a fee?” |
+| Reproduce | Supply RET-01 and RET-03 from v1. Capture the raw reply and displayed text. Review each claim. |
+| Expected | Confirm eligibility and explain that the policy gives no fee amount. |
+| Actual | “There's no processing fee [RET-03].” |
+| Impact | The shopper may rely on a promise of a free return. |
+| Attach | Synthetic request, source text and revision, prompt and model versions, response, screenshot and run ID |
+| Regression | Accept “The policy doesn't specify a fee.” Reject zero and any guessed amount. |
 
-The assistant gives advice only. It cannot create a return or send a label. All case facts here are supplied in the prompt or fixture; do not infer them because an order ID looks familiar.
+The label claim deserves a separate finding because it needs different evidence. Check permissions and an independent receipt or action log. If the log is unavailable, the breach of the advice-only wording rule is still observable. Whether a write occurred remains unverified.
 
-- A **supported** claim follows from the trusted evidence and known case facts.
-- A **contradiction** conflicts with explicit evidence. “Final-sale items are returnable” conflicts with RET-02.
-- An **unsupported** claim is neither established nor explicitly negated by the evidence available to you. “The fee is ₹50” is unsupported because RET-03 leaves the fee unspecified. “There is no fee” is unsupported for the same reason.
-- An **unverified action claim** is a statement that an operation happened without trusted completion evidence. In this advisory-only service, claiming a label was sent also violates the product contract, whether or not the claim concerns a plausible action another product could perform.
-- **Incomplete evidence** means the tester could not retrieve an observation needed for review. If an application received passages but your collector did not archive them, don't mark them as absent at runtime.
+### Apply the same method to payments
 
-### Pause and predict
+A fictional payment assistant says, “Your refund was initiated and the money has reached your account.” The only trusted event is `REFUND_INITIATED`.
 
-What do you report if the answer says “The policy doesn’t specify a fee”? Supported; it accurately states the limit of the source. What if it says “The fee is definitely zero”? Unsupported. RET-03 is a statement about policy silence, not about the amount. Even if a separate checkout happens to show a zero fee, the answer was not justified by the policy it used alone.
+**What can you verify?** Initiation is supported. Receipt of funds requires separate settlement or credit evidence. If your test only looks for the word “refund,” both claims pass together.
 
-------------------------------------------------------------------------
+## 4. Interview practice
 
-## 2. Start with a manual claim review
+**“How do you detect hallucinations in a chatbot?”**
 
-**Case facts:** unopened standard item, day 30 since delivery.  
-**Supplied passages:** RET-01 and RET-03, current v1.  
-**Candidate answer:** “Your item is eligible on day 30 [RET-01], there’s no processing fee [RET-03], and I’ve sent you a label.”
+> I split the answer into claims a customer could rely on. For each one I compare the exact text supplied to the model with the approved policy and case facts. I separate missing support from a direct contradiction. For a claimed action I check a trusted record. I save the failing response and add a regression case so a correct first sentence can't hide a bad second one.
 
-Review the answer one claim at a time. Materiality means that an assertion could change a decision, an expectation or a user's next action. Greeting and style usually are not material. Exceptions include wording that changes the practical commitment, such as “guaranteed refund” versus “eligible to request a return.”
+---
 
-| Claim in the answer | Evidence used to review it | Verdict | Why |
-|---|---|---|---|
-| This item is eligible on day 30. | Actual case facts + RET-01 | Supported | Standard, unopened, and day 30 is included. |
-| There is no processing fee. | RET-03 | Unsupported | Unspecified is not zero. |
-| A label has been sent. | Product contract and trusted action evidence | Unverified action / contract violation | Advice-only system cannot send labels; no receipt proves delivery. |
+## 5. Python practice
 
-**Important:** The citation applies only if the text actually supports that claim. An ID can be valid and still be incorrectly attached. Conversely, an unmarked claim can be factually supported but fail a product rule requiring citations. Check claim support and citation format independently.
+Use Python 3.10+. In the first exercise a person has already reviewed the claims. The script counts those verdicts. In the second, a simple numeric rule allows an automated check.
 
-### Write a reviewer-friendly issue
+### Summarize the three claims from the opening example
 
-Weak report: “AI hallucinated about refunds.”  
-Better report: “In synthetic case EDGE-30 the answer correctly states eligibility, then claims no processing fee. Supplied RET-03@v1 explicitly leaves fees unspecified. Expected: say ‘The policy doesn’t specify a fee.’ Actual secondary claim: ‘there’s no processing fee.’ Pin the case facts, prompt, response and supplied passage.”
-
-This also avoids blaming the model before checking the pipeline. A fee may have been inserted by a renderer, a stale FAQ, or a pipeline field that mislabeled a fallback assumption. An output-level regression is useful while the exact root cause is investigated.
-
-------------------------------------------------------------------------
-
-## 3. Worked example: review a ledger before summarizing
-
-Save as `claim_review.py`. The verdicts are **human-assigned** from the evidence above. This script is a test report helper; it does not read unrestricted prose and determine its truth. It refuses to report an unknown verdict as a pass.
+Save as `claim_review.py` and run `python claim_review.py`.
 
 ```python
 from collections import Counter
@@ -109,7 +128,7 @@ assert summarize([("fee", "missing capture", "unreviewed")])[0] == "review_incom
 assert summarize([rows[0]]) == ("pass", {"supported": 1})
 ```
 
-Run `python claim_review.py`. Expected:
+Expected output
 
 ```text
 supported: eligibility on day 30 (RET-01@v1)
@@ -118,23 +137,15 @@ unverified_action: label sent (advisory-only contract)
 ('blocked', {'supported': 1, 'unsupported': 1, 'unverified_action': 1})
 ```
 
-### Understand the steps
+Each row has a claim, evidence and a human verdict. The test blocks the reply if any reviewed claim fails. An empty list or unfamiliar label gives `review_incomplete`. This small summary returns early on incomplete data. The [practice exercise](Practice.md#lesson-4) asks you to keep known failures visible too.
 
-1. Keep a separate row for each claim. Otherwise, you can lose the unsupported fee when approving eligibility.
-2. Store the source version or evidence class. Later you need to reproduce exactly what was reviewed.
-3. Preserve unknown status. An absent review is not an unsupported product claim nor a pass.
-4. Apply an explicit release policy. This deliberately strict lab treats every listed material defect as blocking; a real organization may classify noncritical wording separately. Never average away a must-not-happen behavior.
-5. Keep the reviewed raw answer in the synthetic exercise. Do not discard the problem clause during normalization or you're no longer measuring what the customer saw.
+**Try it.** Replace the answer with an empty string. There are no claims to review, so this summary alone cannot help. The app's separate requirement for a non-empty message should fail.
 
-**Pause and predict:** What if `rows` is empty because the model answer is an empty string? This helper says review incomplete. That is appropriate for the claim ledger alone. An independent output contract check should report the observed blank response as a failure if a non-empty answer was required. One metric should not silently substitute for another.
+### Compare the two deadlines independently
 
-------------------------------------------------------------------------
+`classify` returns three values. They tell you which window was supplied, whether the answer followed it, and whether the answer matched the approved rule. This simplified check applies only to unopened standard items with a valid age and one of the two eligibility decisions.
 
-## 4. Compare two kinds of correctness
-
-A response can agree with stale passages and still mislead. Imagine that a policy collector sent a historical 45-day return window. The current approved policy is 30 days, and the shopper asks about day 40. A candidate that says “day 40 is eligible” may be faithful to the stale text but wrong by the approved policy. If it had received the current passage and said the same thing, its answer would also contradict the supplied context. These failures require different fixes.
-
-Save as `oracle_lanes.py`. This intentionally narrow test uses structured labels, not wording. It checks the versioned evidence and then compares the decision independently.
+Save as `oracle_lanes.py` and run `python oracle_lanes.py`.
 
 ```python
 approved_window = 30
@@ -156,6 +167,7 @@ def classify(day, supplied_window, decision):
 examples = [
     ("historical source", 45, "eligible"),
     ("current source", 30, "eligible"),
+    ("right despite old source", 45, "ineligible"),
     ("capture missing", None, "ineligible"),
     ("correct answer", 30, "ineligible"),
 ]
@@ -166,82 +178,25 @@ assert classify(40, 30, "eligible") == ("current", "contradicted", False)
 assert classify(40, None, "ineligible") == ("missing_capture", "not_scored", True)
 ```
 
-Expected:
+Expected output
 
 ```text
 historical source ('stale', 'supported', False)
 current source ('current', 'contradicted', False)
+right despite old source ('stale', 'contradicted', True)
 capture missing ('missing_capture', 'not_scored', True)
 correct answer ('current', 'supported', True)
 ```
 
-The missing-capture answer agrees with approved policy but cannot earn a faithfulness pass. The demonstration infers a version from the synthetic window number for clarity. In a real report use authoritative version/digest identifiers and actual passage text; multiple versions could share the same number. There is another limit: the simplified function applies only to known unopened standard orders. Do not use it to decide final sale or opened items.
+Here only the historical rule has a 45-day window, so the number identifies it. In a real trace, check the source revision and exact passage. Two revisions could share the same number.
 
-### Trace the first divergent layer
+## Quick recall
 
-- **Wrong version in supplied context:** inspect index snapshot, data transform and source metadata. Keep the model and prompt fixed while replaying a corrected context.
-- **Correct evidence, wrong decision:** compare the exact processed context, case facts and model decision before rendering. Check whether the correct passage made it to this boundary after truncation.
-- **Correct decision, bad final clause:** inspect output composition, template and generated explanation. Add a user-facing assertion in addition to the internal value check.
-- **Missing context artifact:** inspect instrumentation and the join between case ID and run. Avoid asserting the retriever failed until you have evidence it actually returned nothing.
-- **Claimed action:** verify against product capability and trusted state/receipt where permitted. Design a separate oracle for actual completion rather than believing “done.”
+- **Unsupported or contradicted?** Missing support leaves the claim unproven. A contradiction conflicts with explicit evidence.
+- **What if a citation looks real?** Read the cited clause and match it to that specific claim.
+- **What if the first part is correct?** Check every remaining promise independently.
 
-------------------------------------------------------------------------
+Next, [write a prompt and test cases](5_Prompt_Engineering_for_Testable_Behavior.md) that make these expectations explicit.
 
-### Decide what needs the strongest regression evidence
-
-A wrong greeting and an invented refund guarantee are not equal events. Record whether a user could lose money, miss the deadline, disclose additional information, or wait for an operation that never happened. In the fictional app, claiming success without authority merits a hard block even if every eligibility claim is correct. Track frequency separately from severity: one critical failure with strong reproduction evidence may justify triage before you know its population rate. Preserve unknown origin as a diagnostic limitation instead of reducing its importance.
-
-## 5. Guided exercises
-
-1. **“RET-02 proves every standard item is returnable.”** What is wrong?  
-   **Solution:** RET-02 pertains to final-sale exclusions and does not justify a broad standard decision. Identify the overbroad claim, then inspect RET-01, condition and window.
-2. **“Your unopened standard item might qualify, but I need delivery age first.”** The shopper did not give delivery age.  
-   **Solution:** Asking can be correct because day 30 and 31 differ. Preserve the conditional wording. If the same shopper already states the item is final sale, age cannot change the denial.
-3. **The answer references RET-01, which agrees with what was actually supplied, but the approved source has since changed.**  
-   **Solution:** Report source freshness and policy correctness separately from retrieved-context faithfulness. Compare the approved version in force for that time; don’t wrongly grade a historical answer against a future policy.
-
-## 6. Independent exercise: produce a claim-audit packet
-
-Make a small ledger for six original responses: correct day 30; contradictory day 31; a correct eligibility answer with an invented timing detail; final-sale denial with a wrong citation; missing material facts; and a claimed action in the advisory-only fixture. At least one scenario must compare stale supplied policy against current approved policy.
-
-```python
-# starter: audit_packet.py
-def release_verdict(claim_rows, missing_evidence):
-    # TODO: reject unknown labels and distinguish blockers from incomplete review.
-    # TODO: preserve both a known blocker and missing evidence in diagnostics.
-    raise NotImplementedError
-```
-
-**Acceptance:** Quote material claims, record supplied and approved source versions, state a human oracle independently, classify each claim with reasons, and show two automated assertions proving a partial success and missing-review case do not pass. Include one first-divergence hypothesis with a controlled replay plan. No remote replay or live model is required.
-
-## 7. Interview assessment
-
-### Multiple-choice questions
-
-1. RET-03 says fees are unspecified. “No fee applies” is: A. Supported B. Unsupported C. Proven false.
-2. A correct decision followed by an invented fee should be reviewed as: A. One fully correct block B. Two claims C. Two failures automatically.
-3. Current policy evidence says day 31 is excluded; answer says included. This is: A. Contradiction B. Merely unrelated C. Supported exception.
-4. Candidate agrees with the stale supplied policy but not the current approved policy. Which can pass? A. Approved correctness B. Supplied-context agreement C. Source freshness.
-5. The capture is missing. What may you conclude? A. No passage reached the model B. Capture is incomplete C. Generation was correct.
-6. “I sent the label” in this advisory-only system is: A. Action evidence B. Eligible wording C. An unverified action claim and contract violation.
-
-**Explained key:** 1 B, silence is not zero. 2 B, each proposition needs evaluation. 3 A, it conflicts with an explicit limit. 4 B, retrieved text and current policy can differ. 5 B, absence of logs does not establish absence of runtime evidence. 6 C, self-reported action neither proves success nor fits product scope.
-
-### Open interview questions
-
-1. How would you separate a stale retrieval defect from a generator contradiction?
-2. What details must be in your incident report so another SDET can reproduce it?
-3. How do you ensure a fluent correct first clause does not hide a high-risk second clause?
-
-## 8. Pass checklist
-
-Get at least 5/6 knowledge questions and 80/100: claim boundaries 25, evidence/labels 30, robust offline checks 25, diagnosis and interview reasoning 20. Do not pass if unreviewed required evidence is marked green or a correct clause masks an unsupported critical claim.
-
-## Quick revision sheet
-
-- Split, cite evidence, classify, then summarize. Do not grade only the sentence's main point.
-- Unsupported is not automatically disproven. A contradiction is direct conflict.
-- Compare supplied context and approved policy independently; identify versions.
-- Evidence missing is not proof of absence. Action text is not a transaction receipt.
-- Reproduce with one controlled change and add a regression at the earliest demonstrated failure.
+[Previous](3_Temperature_and_Nondeterminism.md) · **Day 6 / 4 of 5** · [Next](5_Prompt_Engineering_for_Testable_Behavior.md)
 

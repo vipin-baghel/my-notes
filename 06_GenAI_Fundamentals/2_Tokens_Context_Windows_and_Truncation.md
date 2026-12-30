@@ -1,85 +1,111 @@
-# Day 6 -- GenAI Fundamentals for SDET 3 / GenAI Quality Engineer
+# 2. Tokens, context windows and truncation
 
-## Lesson 2: Tokens, Context Windows, and Truncation
+[Previous](1_Large_Language_Model_Fundamentals.md) · **Day 6 / 2 of 5** · [Next](3_Temperature_and_Nondeterminism.md)
 
-### Learning objectives
+**Why does the chatbot get a return right in a short chat and wrong in a long one?**
 
-By the end of this lesson, you should be able to:
+In both chats, a shopper asks, “Can I return my final-sale item?” The rule says final-sale items cannot be returned. The short chat gets a correct denial. The long chat gets “Yes, within 30 days.”
 
-- Explain why words, characters, and provider tokens are different units.
-- Separate input allowance, combined context allowance, and generated-output limits.
-- Calculate a toy budget, preserve mandatory passages, and verify exact-fit behavior.
-- Recognize input trimming and output incompleteness as separate risks.
-- Write an offline planner test and an offline completion-state test with independent expected results.
+Before changing the prompt, compare the two requests **as sent to the model**. Suppose the long request contains pages of old messages but has lost the final-sale rule. You have found a testable difference. Now replay with the rule restored and check the answer again.
 
-**Prerequisite:** Day 6 Lesson 1, Python dictionaries and functions.  
-**Setup:** Python 3.10+ standard library. The examples use artificial counts and simulated responses. They do not implement a tokenizer, call an API, or measure a deployed model.
+## 1. What actually takes up space?
 
-Save each example in a separate file in an empty practice folder. Run the command shown, then compare your result with the transcript.
+A **token** is a unit the model processes. The **tokenizer** converts text into these units. Think about testing an API that limits request size in bytes. Counting words cannot tell you whether the payload fits. For a language model, you need the token count for the model and request format you use.
 
-------------------------------------------------------------------------
+| Term | In this example | What to verify |
+|---|---|---|
+| Input | Instructions, policy passages, previous messages, current question and request formatting | What reached the model? |
+| Output | What the model generates | Did the full reply arrive? |
+| Context window | The amount the model can work with in one request | How does this model count input and generation? |
+| Truncation | Some content gets cut off | Which content went missing, and when? |
 
-## 1. Tokens are units of the model, not units of English
+A chat application can store an entire conversation while sending only its last few turns. A **turn** here means one exchange between the shopper and the assistant. A stored message may be absent from the current model input.
 
-Think of a luggage allowance: your bag, its contents, and the scale reading are different things. Words are the content you can read; the tokenizer is a way of representing that content; the number of tokens is the counting unit used by a model. Counting words or characters may be useful for planning a human-friendly response, but cannot establish an exact token count.
+### Why counting words fails
 
-A **tokenizer** maps input into model-supported units. A visible word can occupy more than one token; text fragments, punctuation, and spaces can matter. Identical-looking sentences in different languages, different encodings, or different models need not produce the same token count. Request wrappers, message structure, tool definitions, and other material can affect processed input beyond the plain message. Some interfaces also include non-visible generated tokens in reported output usage. Check the supported counting method for the interface under test. [Understanding and counting tokens](https://help.openai.com/en/articles/4936856-understanding-and-counting-tokens) · [OpenAI API token-counting guide](https://developers.openai.com/api/docs/guides/token-counting)
+`Return window` and `Return window!` each have two whitespace-separated words. Adding punctuation may change tokenization. Even the same phrase can have different counts under different tokenizers. You cannot work out the exact count from the number of words.
 
-### QA example: a word count is only a word count
+For a real integration, use the supported tokenizer or request counting method. Include message formatting, tool definitions and other inputs. Some services also count generated tokens that never appear on screen. See the [token counting guide](https://developers.openai.com/api/docs/guides/token-counting) and [context window example](https://developers.openai.com/api/docs/guides/conversation-state).
 
-Save as `01_not_a_tokenizer.py`.
+## 2. Work out a budget by hand
 
-```python
-samples = ["Return window", "Return window!", "रिटर्न समय"]
+Suppose our app has a **combined allowance of 1,200** units for the request and its reply. It also limits input to **1,000**. These are invented numbers for practicing boundary tests. No tokenizer is needed.
 
-for text in samples:
-    words_by_spaces = len(text.split())
-    chars_by_python = len(text)
-    print(f"{text!r}: space-words={words_by_spaces}, code-points={chars_by_python}")
-```
-
-Run `python 01_not_a_tokenizer.py`. Exact output:
+The app **reserves** 180 for the answer. This is space we choose to leave free. A separate **maximum output** setting can limit actual generation. Reserving 180 does not force a response to use 180 units.
 
 ```text
-'Return window': space-words=2, code-points=13
-'Return window!': space-words=2, code-points=14
-'रिटर्न समय': space-words=2, code-points=10
+Combined allowance                       1,200
+Less space reserved for the answer        -180
+Space left for input                     1,020
+App's own input limit                    1,000
+Usable input = smaller of the two        1,000
 ```
 
-This is **not** tokenization. `split()` counts whitespace-separated fragments and `len()` counts Python string code points. Those counts can disagree with what a reader perceives as a character and tell you nothing exact about model tokens. The contrast deliberately uses a short Hindi phrase so you can see why fixed English conversion rules don't cover actual inputs. In a real approved test, the model's supported tokenizer or request usage is the oracle for model counts. Use deterministic placeholder counts for the unit tests in this lesson.
+Why take the smaller number? A 1,010-unit request would fit the combined allowance with room for the answer. It would still violate the app's input limit.
 
-------------------------------------------------------------------------
+### Which information would you keep?
 
-## 2. Separate three different limits
+The planner protects both required rules. RET-01 covers the 30-day window for unopened standard items. RET-02 excludes final sale. Old messages are optional **in this example**. If an earlier turn contains the only copy of an important order fact, preserve that fact before trimming history.
 
-For this classroom planner, assume the application has:
+| Add this to the request | Cost | Space left | Decision |
+|---|---:|---:|---|
+| Start | 0 | 1,000 | |
+| Request formatting | 80 | 920 | Required |
+| Instructions | 160 | 760 | Required |
+| Current question | 70 | 690 | Required |
+| RET-01 | 190 | 500 | Keep the whole rule |
+| RET-02 | 110 | 390 | Keep the whole rule |
+| Newest turn, msg-9 | 220 | 170 | Keep |
+| Next turn, msg-8 | 160 | 10 | Keep |
+| Oldest turn, msg-7 | 100 | 10 | Skip because only 10 remain |
 
-- An **input limit** of 1,000 toy units. This is the most input the application allows in the request fixture.
-- A **combined planning allowance** of 1,200 toy units for input and a planned output reservation.
-- A **planned output reservation** of 180 toy units. The app leaves this space so output isn't crowded out by extra history.
+The required part costs **610**. Our app selects the most recent turns first and stops at the first turn that will not fit. It then orders the selected turns from oldest to newest so the conversation makes sense. Other products may summarize history or reject oversized requests.
 
-The effective input ceiling under this contract is the smaller of 1,000 and `1,200 − 180 = 1,020`, so **1,000**. If the reservation rises to 250, the combined constraint gives `1,200 − 250 = 950`, so **950**. Output reservation in this planner is not a claim about a deployed model's supported settings. In a real service, a configured maximum output may be a separate generation cap, and accounting semantics can depend on the chosen model and endpoint. Review [the conversation-state guide](https://developers.openai.com/api/docs/guides/conversation-state) for an example of how input, output, and reasoning usage can share a context window.
+### Turn that calculation into boundary tests
 
-### Build the budget with evidence first
+| Input limit | Output reserve | Usable input | Expected result |
+|---:|---:|---:|---|
+| 609 | 180 | 609 | Reject before sending. Required content is one unit too large. |
+| 610 | 180 | 610 | Exact fit. No history. |
+| 611 | 180 | 611 | Accept. One unused unit cannot fit a turn. |
+| 1,000 | 180 | 1,000 | Keep msg-8 and msg-9. Ten units remain. |
+| 1,000 | 250 | 950 | Keep only msg-9. There are 120 units left. |
 
-Our fictional Returns Desk applies the following v1 policy:
+**Why skip msg-7 in the last row?** It costs only 100, but msg-8 costs 160. Skipping the middle of a conversation could leave an answer without its question. Our chosen rule stops at msg-8.
 
-| ID | Approved passage summary |
-|---|---|
-| RET-01 | Unopened standard item: within 30 calendar days of delivery, inclusive. |
-| RET-02 | Final sale cannot be returned. |
-| RET-03 | Fees and processing time are unspecified. |
-| RET-04 | Ask for missing facts only when they can change the answer. |
+## 3. Was the input cut or was the reply cut?
 
-For a training request that requires RET-01 and RET-02, reserve room for request overhead (80), instructions (160), the active question (70), and complete passages (190 + 110). Mandatory input is `610`. Under a 1,000 effective input ceiling, 390 remain. If recent optional turns cost 220, 160, and 100, retain the first two and leave 10 unused. The newest-first rule stops at the first turn that will not fit; it deliberately keeps a contiguous recent history rather than skipping that turn in order to fit older material.
+| Observation | What you can conclude | Next check |
+|---|---|---|
+| Search returned RET-02, but the sent text lost “cannot be returned” | Input lost a critical clause | Compare the exact passage before and after assembly. An ID alone can survive clipping. |
+| The full rule was sent. Generation reports a length limit and JSON ends at `{"decision":` | The generated answer is incomplete | Inspect the output limit and the reported stop reason. |
+| The service reports completion but the raw body is malformed | The output failed the contract | Inspect the raw response and parser before blaming the length limit. |
+| The service returned complete JSON but the browser shows half the sentence | Content was lost later | Compare the received stream, app response and UI. |
+| A response parses but the service marks it partial | The app cannot rely on a complete answer | Withhold it and use the product's fallback. |
 
-A runnable planner should report **what was kept**, not just the arithmetic total. A request that fits but loses the phrase “inclusive” could still misapply the business deadline. Retain whole approved passages with stable IDs. If the required evidence cannot fit, surface an overflow or approved fallback rather than quietly sending an incomplete policy.
+A provider may use its own status names. The code below translates them into simple local states. Check [one example of incomplete responses](https://developers.openai.com/api/docs/guides/reasoning) before mapping a real service.
 
-------------------------------------------------------------------------
+## 4. Interview practice
 
-## 3. Worked lab: verify exact fit, one-over, and mandatory evidence
+**“How would you test a long conversation?”**
 
-Save as `02_toy_budget.py`.
+> I'd put an important fact near the beginning, then add optional turns until the request crosses the limit. I'd test just below, at and just above that limit. I'd compare the rule and order facts actually sent with the originals. Then I'd check the completion status, parse the reply and verify the business decision. If the rule can't fit, I'd expect the app to follow its defined fallback.
+
+**Try it.** A combined allowance of 900, input limit of 800 and reserve of 180 leave how much room? The required content costs 520. The two newest turns cost 120 and 90.
+
+**Answer.** `min(800, 900 - 180) = 720`. After the required 520, you have 200. The first turn leaves 80. The second needs 90, so stop.
+
+---
+
+## 5. Python practice
+
+The examples run independently with Python 3.10+. Predict each output before running it.
+
+### Test the planner
+
+`mandatory` maps required content to cost. `newest_first` contains pairs of turn ID and cost. The result contains a status, usable limit, kept IDs and unused space.
+
+Save as `02_toy_budget.py` and run `python 02_toy_budget.py`.
 
 ```python
 def plan(input_limit, combined_limit, output_reserve, mandatory, newest_first):
@@ -112,6 +138,7 @@ base = ["overhead", "instructions", "active_question", "RET-01", "RET-02"]
 cases = [
     ("normal", 1000, 180, ("ready", 1000, base + ["msg-8", "msg-9"], 10)),
     ("exact", 610, 180, ("ready", 610, base, 0)),
+    ("one-above", 611, 180, ("ready", 611, base, 1)),
     ("one-under-required", 609, 180, ("mandatory_overflow", 609, [], None)),
     ("combined-cap", 1000, 250, ("ready", 950, base + ["msg-9"], 120)),
 ]
@@ -122,38 +149,23 @@ for label, input_cap, reserve, expected in cases:
     print(f"{label}: {state}; cap={ceiling}; keep={','.join(ids) or '-'}; left={remaining}")
 ```
 
-Run `python 02_toy_budget.py`. Exact output:
+Expected output
 
 ```text
 normal: ready; cap=1000; keep=overhead,instructions,active_question,RET-01,RET-02,msg-8,msg-9; left=10
 exact: ready; cap=610; keep=overhead,instructions,active_question,RET-01,RET-02; left=0
+one-above: ready; cap=611; keep=overhead,instructions,active_question,RET-01,RET-02; left=1
 one-under-required: mandatory_overflow; cap=609; keep=-; left=None
 combined-cap: ready; cap=950; keep=overhead,instructions,active_question,RET-01,RET-02,msg-9; left=120
 ```
 
-### Understand each result
+**Find the bug yourself.** Change `if used > ceiling` to `if used >= ceiling`. Run again. The `exact` test fails because the new condition rejects a valid fit. Restore `>`. The ID list checks selection. A separate integration test should compare the full text sent for each selected ID.
 
-1. In the normal case, the input limit wins. Two turns fit, but the returned list displays them in chronological order after mandatory IDs.
-2. In the exact-fit case, a comparison using `>=` instead of `>` would reject a valid request. This boundary is deliberate.
-3. With 609 units, required data is already too large. Dropping an optional turn cannot help. The planner reports overflow with no assembled request.
-4. At reservation 250, the combined allowance sets a 950 input ceiling. The newest turn fits, but the next one doesn't. The third turn at 100 would fit by itself, yet is not retained under the chosen contiguous history rule.
-5. Boolean values are rejected even though Python treats booleans as integers in some contexts. This example requires actual counts.
+### Decide whether the reply is ready to check
 
-The example returns IDs, not the serialized text. For an evidence-preservation integration check, compare the exact delivered passage content or a verified versioned representation to the expected source. Identical IDs alone would not detect a truncated clause with its original label intact.
+For this small exercise we check only completion and the `decision` field. The full application also checks the explanation. `done` means the adapter observed completion, `partial` means it observed an incomplete result, and `None` means the information was unavailable.
 
-------------------------------------------------------------------------
-
-## 4. Input trimming and output incompleteness are different events
-
-**Input trimming** changes what the generator could consider, possibly before generation ever starts. A window-length policy or request assembler might drop a long history entry or even a required rule. **Output incompleteness** means the consumer didn't obtain a complete deliverable: for example, a JSON object was cut off. You can observe valid-looking text and still have incomplete metadata. Conversely, a malformed object with completed metadata is a contract failure, not proof that its generation budget was reached.
-
-On some current interfaces, including OpenAI Responses as described for reasoning models, an output budget or context limit can yield an `incomplete` status and accompanying details. Map the endpoint's documented indicators in your adapter instead of hard-coding a universal status vocabulary. [Reasoning model guide](https://developers.openai.com/api/docs/guides/reasoning)
-
-### Worked example: never release a partial result
-
-The `state` values below are normalized **classroom states** created by our fictional adapter. Code does not connect to or imitate the full behavior of a live provider.
-
-Save as `03_completion_gate.py`.
+Save as `03_completion_gate.py` and run `python 03_completion_gate.py`.
 
 ```python
 import json
@@ -191,7 +203,7 @@ for label, state, raw, expected in cases:
     print(f"{label}: {result}")
 ```
 
-Run `python 03_completion_gate.py`. Exact output:
+Expected output
 
 ```text
 complete: ready_for_policy_review
@@ -201,102 +213,38 @@ malformed-finished: invalid_json
 unclear: unverified
 ```
 
-The parser does not run in the unverified or partial branches. This separation prevents a plausible fragment from quietly becoming a finished answer. `ready_for_policy_review` still does not mean “the answer is correct.” Check the approved policy, evidence, and follow-up behavior separately.
+Compare `partial-object` with `malformed-finished`. The raw text is identical. The completion information changes the diagnosis. A result of `ready_for_policy_review` still needs the business checks from [Lesson 1](1_Large_Language_Model_Fundamentals.md).
 
-------------------------------------------------------------------------
+### Optional exercise on word counts
 
-## 5. Guided exercises with solutions
-
-1. **Overhead and output arithmetic.** Combined 900, input cap 800, output reserve 180, mandatory input 520; optional newest-first turns cost 120 and 90.  
-   **Solution:** Effective input ceiling is 720, leaving 200. Keep the 120-unit turn; 80 remain, so stop before the 90-unit turn.
-2. **An instruction was kept but a rule was cut.** The sent passage shows “final-sale items” but omits “cannot be returned.”  
-   **Solution:** Arithmetic passed, evidence preservation failed. Diagnose before changing generation parameters. Verify exact delivered content and reject a request where governing evidence cannot fit unbroken.
-3. **The reply looks correct but state is partial.**  
-   **Solution:** Classify it as incomplete before publication. A parsable prefix is not evidence that every required field or policy qualifier arrived.
-4. **An English note and Hindi note each have two whitespace pieces.**  
-   **Solution:** Nothing follows about their exact provider token counts. Use the supported tokenizer or full processed request accounting in the approved environment, and never claim that the toy script measured model tokens.
-
-------------------------------------------------------------------------
-
-## 6. Practical assignment: protect policy under a tighter budget
-
-Use a new fictional planner with separate input and combined limits. Keep all required rules. Write independent expected IDs and classification for multiple cases; do not derive your expectations by calling the production candidate twice.
-
-### Starter template
-
-Save as `04_practice_budget.py`.
+Save as `01_not_a_tokenizer.py` and run `python 01_not_a_tokenizer.py`.
 
 ```python
-REQUIRED = {"instructions": 90, "active_question": 60, "RET-01": 150}
-HISTORY = [("recent", 130), ("earlier", 70)]
+samples = ["Return window", "Return window!", "रिटर्न समय"]
 
-
-def plan_request(input_cap, combined_cap, output_reserve, required, history):
-    # TODO: validate counts and compute the actual permitted input.
-    # TODO: distinguish required overflow from exact fit.
-    # TODO: preserve required evidence and explicitly report kept IDs.
-    raise NotImplementedError
-
-
-def classify_reply(normalized_state, raw_json):
-    # TODO: distinguish partial, unverified, and malformed complete output.
-    raise NotImplementedError
-
-
-if __name__ == "__main__":
-    print("Starter loaded: complete both TODO functions and add your tests.")
+for text in samples:
+    words_by_spaces = len(text.split())
+    chars_by_python = len(text)
+    print(f"{text!r}: space-words={words_by_spaces}, code-points={chars_by_python}")
 ```
 
-### Acceptance criteria
+Expected output
 
-The untouched starter prints the line shown. Add ordinary, exact-fit, one-under, combined-limit, and invalid-count tests. With input cap 390, combined cap 530, and reserve 100, the effective input ceiling is 390; the 300-unit required portion fits but the 130-unit newest history turn does not. Justify whether preserving contiguous recent history is your chosen rule and enforce that choice. Include a clipped evidence fixture, a complete but malformed reply, and a partial yet valid-looking reply. Write a one-paragraph explanation of where a real token-counting check would be added and why your local fixture does not require a provider.
+```text
+'Return window': space-words=2, code-points=13
+'Return window!': space-words=2, code-points=14
+'रिटर्न समय': space-words=2, code-points=10
+```
 
-------------------------------------------------------------------------
+`split()` counts whitespace-separated pieces and `len()` counts Unicode code points. Neither function used a model tokenizer. Use UTF-8 for the Hindi example.
 
-## 7. Interview assessment
+## Quick recall
 
-### Multiple-choice questions
+- **What sets the input limit here?** The smaller of the app limit and combined allowance minus the reserve.
+- **Can a request fit and still be wrong?** Yes. The app might have removed a decisive word such as “cannot.”
+- **Does malformed JSON prove truncation?** No. Check the completion details and the raw data at each step.
 
-1. What does `len(text.split())` tell you?  
-   A. Provider tokens. B. Approved request size. C. Whitespace-separated pieces. D. Generated usage.
-2. Input cap 800, combined 900, reserve 180. What is the effective limit in this planner?  
-   A. 900. B. 800. C. 620. D. 720.
-3. Mandatory material exactly fills the input ceiling. What is the verdict?  
-   A. Accepted, no optional space. B. Overflow. C. Remove a policy condition. D. Add old history.
-4. A correct-looking JSON candidate has a verified partial status. What should happen?  
-   A. Publish it. B. Treat as incomplete. C. Treat it as an approved decision. D. Infer cost.
-5. A 30-day exception went missing while including old user turns. Which failure is observed?  
-   A. Only a word-count error. B. Confirmed model retraining. C. Required evidence retention failed. D. Verified valid policy advice.
-6. A completed response is malformed JSON. What do you know?  
-   A. The contract failed; the cause still needs investigation. B. It necessarily reached its model limit. C. It is an accepted partial. D. No error.
+[Try the budget and response exercises](Practice.md#lesson-2).
 
-### Explained answer key
-
-1. **C.** Whitespace segmentation is unrelated to exact model token accounting.
-2. **D.** `min(800, 900 − 180)` is 720.
-3. **A.** Exact fit preserves mandatory material; not one optional unit remains.
-4. **B.** Metadata is part of assessing completeness, even if the prefix could parse.
-5. **C.** The planner or serialization path failed the mandatory evidence contract.
-6. **A.** A syntax error doesn't identify the underlying stop cause.
-
-### Open interview questions
-
-1. Explain why input count, output reservation, maximum generated output, and window size can all matter in one end-to-end test.
-2. How would you prove a required rule survived retrieval, budgeting, and request assembly rather than guessing from the final answer?
-3. If a syntactically incomplete response appears in production QA, what distinct evidence would distinguish an input loss, a generation stop, and an adapter problem?
-
-## Pass checklist and quick revision
-
-- [ ] I can calculate and explain all four worked budget outputs.
-- [ ] I measured toy counts without labeling them provider tokens.
-- [ ] My tests verify mandatory passage retention and classify malformed and incomplete replies separately.
-- [ ] I answered at least five MCQs and can discuss the open questions.
-
-| Topic | Remember | Test evidence |
-|---|---|---|
-| Tokens | Model-dependent processing units | Supported tokenizer or processed usage |
-| Budget | Evaluate both input and combined rules | Boundary fixtures and effective ceiling |
-| Mandatory evidence | Never remove a controlling clause to retain optional history | Exact delivered passages or trace |
-| Trimming | Changes what enters the model | Requested vs. delivered context |
-| Incomplete output | Can look syntactically plausible | Verified completion state and structure |
+[Previous](1_Large_Language_Model_Fundamentals.md) · **Day 6 / 2 of 5** · [Next](3_Temperature_and_Nondeterminism.md)
 

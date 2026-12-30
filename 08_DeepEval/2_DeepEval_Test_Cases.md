@@ -1,23 +1,42 @@
-# Day 8 -- DeepEval for SDET 3 / GenAI Quality Engineer
+# 2. DeepEval test cases
 
-## Lesson 2: DeepEval Test Cases and Evidence Provenance
+[Previous](1_DeepEval_Metrics.md) · [Day 8 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_DeepEval_Datasets.md)
 
-### Learning objectives
+## Which fields come from your test data and which come from the app?
 
-- Build a single-turn case from a reviewed scenario and a captured app run.
-- Distinguish expected answer, actual answer, authoritative policy and actual retrieved text.
-- Classify empty responses and evidence-collection failures without making either look green.
-- Validate case identity and snapshot run evidence before scoring.
-- Route each case to only the metrics whose required fields are genuinely available.
+An **LLMTestCase** represents an interaction to evaluate. Think of a standard API test. You prepare an expected status, make a request and read the actual status. If a helper fills in a missing actual value using the expectation, even a broken service can pass.
 
-**Prerequisite:** Day 8 Lesson 1: metrics, source freshness and independent checks.  
+| What you observe | How to interpret it |
+|---|---|
+| `input` is “Can I return a final-sale item?” | Record the question the app received. |
+| `expected_output` is “No” and `actual_output` is “Yes” | The first is a reviewed reference. The second comes from this specific attempt. Preserve the mismatch. |
+| `retrieval_context` contains yesterday’s rule | Keep that exact passage. Replacing it with the correct rule would change what you are testing. |
+
+**Try it yourself**
+
+The app answered, but the logger missed the retrieved text. Can you evaluate anything?
+
+**Check your reasoning**
+
+Yes. You still have the question and answer for relevance. Faithfulness to the delivered passages remains unverified. Record the missing capture separately.
+
+### A sample interview answer
+
+> I join a reviewed case to a particular execution using case and attempt IDs. I keep reference data apart from observations and run only checks whose required inputs exist. If the app times out, I record the timeout instead of inventing a response.
+
+---
+
+## Worked examples
+
+Follow a single record through the two examples. The first builds it. The next decides which checks have enough evidence. Provenance simply means where each field came from.
+
+**Prerequisite:** Day 8 Lesson 1: metrics, source freshness and independent checks.
+
 **Setup:** Python 3.10+. All cases and answer records are synthetic and stored locally. The two worked scripts run without DeepEval or a provider. The optional SDK bridge is for reading; it was syntax-checked, not invoked.
-
-------------------------------------------------------------------------
 
 ## 1. A test case combines two kinds of evidence
 
-Imagine your QA tester asks Returns Desk: “Can I return this final-sale item?” It should say no, but the application says yes. A well-intentioned export script fills every empty answer cell with the expected answer “Final-sale items are not returnable.” The resulting report goes green not because the application worked but because it graded the answer key instead of the application.
+Try this failure first. Leave the actual response blank in a test report and export it. If a “No” appears because the spreadsheet copied the expected answer, your test has just graded its own answer key.
 
 Separate **golden** from **execution case**:
 
@@ -60,8 +79,6 @@ Official [DeepEval single-turn test case documentation](https://deepeval.com/doc
 
 **Pause and predict:** If the candidate output is absent but the API returned 200, can we fill it with the reviewed reference to help a scorer run? No. Status code alone does not establish the answer; label capture incomplete and investigate. Creating a synthetic fixture is allowed for a teaching exercise, but label it explicitly, don't present it as the observed output of a real run.
 
-------------------------------------------------------------------------
-
 ## 3. Worked example: build a case without substituting evidence
 
 Save as `build_case.py`. The golden and run are deliberately synthetic. Keep stable case ID and run ID separate, and validate that the exact question matches before using its result.
@@ -90,7 +107,6 @@ def build_case(golden, run):
         approved_revision=golden["policy_revision"],
         retrieval_context=None if passages is None else tuple(passages),
     )
-
 
 golden = {
     "id": "SALE-01",
@@ -153,8 +169,6 @@ answer not captured
 5. Freeze the observed passages. The tuple is appropriate here because every item is a string. It doesn't certify the record is complete or approved. Keep raw and normalized evidence separate; preserve exact ordering and version metadata when they matter.
 6. The shown answer and reference differ because the candidate is wrong by the teaching oracle. Do not use inequality as a general semantic rule: “You cannot return a final-sale item” is an acceptable paraphrase despite literal mismatch.
 
-------------------------------------------------------------------------
-
 ## 4. Worked example: route each metric only when evidence exists
 
 Save as `route_metrics.py`. This exercise routes cases; it does not run metrics. With a required source, known empty retrieval has a different diagnostic meaning from missing capture. A no-retrieval abstention might be the correct product result; in that case, verify the abstention under its own contract rather than forcing a faithfulness score.
@@ -176,7 +190,6 @@ def route(case):
         return "check_no_evidence_behavior", lanes
     return "ready", lanes + ["faithfulness"]
 
-
 base = dict(run_status="complete", actual_output="No, final sale is excluded.",
             retrieval_context=["RET-02"])
 cases = {
@@ -193,7 +206,9 @@ assert route(cases["capture_gap"]) == ("incomplete_retrieval_capture", ["answer_
 assert route(cases["empty_answer"]) == ("answer_contract_fail", [])
 ```
 
-Expected:
+Run `python route_metrics.py`.
+
+Expected output
 
 ```text
 recorded ready ['answer_relevancy', 'faithfulness']
@@ -203,9 +218,9 @@ capture_gap incomplete_retrieval_capture ['answer_relevancy']
 known_empty_retrieval check_no_evidence_behavior ['answer_relevancy']
 ```
 
-An application can pass one metric lane while lacking required evidence for another. Report both scopes. A missing faithfulness score for a required RAG release has not been made acceptable just by obtaining relevance. Evaluate major incident rows against an independent oracle even when the judge doesn't run. If a run contains known incorrect action text and its passage collector failed, carry the known blocker and evidence gap together.
+An application can pass one metric lane while lacking required evidence for another. Report both scopes. A missing faithfulness score for a required RAG release has not been made acceptable just by obtaining relevance.
 
-------------------------------------------------------------------------
+Evaluate major incident rows against an independent oracle even when the judge doesn't run. If a run contains known incorrect action text and its passage collector failed, carry the known blocker and evidence gap together.
 
 ## 5. Optional SDK bridge: construct rather than score
 
@@ -214,7 +229,6 @@ Only map validated cases. This bridge is an illustration requiring DeepEval; it 
 ```python
 # optional: no metric invocation.
 from deepeval.test_case import LLMTestCase
-
 
 def to_deepeval(case):
     if case["retrieval_context"] is None:
@@ -227,7 +241,9 @@ def to_deepeval(case):
     )
 ```
 
-Here the bridge contracts for a combined single-turn RAG record. An adapter for answer relevancy alone can omit retrieved passages and reference output if the evidence it needs exists. Treat multi-turn conversations differently: keep message roles and order, preserve evidence per turn, and use the relevant conversation case model. Joining several turns into a flat string can silently change the task and make the reference ambiguous.
+Here the bridge contracts for a combined single-turn RAG record. An adapter for answer relevancy alone can omit retrieved passages and reference output if the evidence it needs exists.
+
+Treat multi-turn conversations differently: keep message roles and order, preserve evidence per turn, and use the relevant conversation case model. Joining several turns into a flat string can silently change the task and make the reference ambiguous.
 
 ### A healthy case archive
 
@@ -240,44 +256,6 @@ Record stable example ID and run ID, app/prompt version, approved and actual sou
 3. **Two candidates share case ID but one was asked a different question.** Quarantine the comparison and fix case identity joins. Pin canonical input and version before re-running both under the same criteria.
 4. **Candidate reports success while backend state is unavailable.** Preserve that answer as actual output. Check advisory-only behavior and classify trusted-action evidence as missing. An answer's wording cannot establish state.
 
-## 7. Independent exercise: build an evidence-preserving adapter
-
-Implement a small loader that joins six synthetic goldens to separate run records. Include a legitimate paraphrase, timeout, blank answer, absent retrieval capture, observed empty list, and a run carrying the right ID but a mismatched input. Include a correct record with version metadata so a replay can reproduce which passage was judged.
-
-```python
-# starter: evaluation_adapter.py
-def prepare_record(golden, observed):
-    # TODO: validate case identity and distinguish run status, blank answer,
-    # missing capture, and no retrieved passages.
-    # TODO: return stable IDs, preserved evidence, and runnable metric lanes.
-    raise NotImplementedError
-```
-
-**Acceptance:** Archive separate observed and expected answers. Include tests for each failure class and evidence that mutable inputs cannot alter a completed snapshot. Report eligible and incomplete counts per lane, not one generic pass rate. Explain what should happen to required evidence that did not exist versus evidence your collector missed. You do not need a live DeepEval installation.
-
-## 8. Interview assessment
-
-### Six multiple-choice questions
-
-1. Independently approved answer goes in: A. `actual_output` B. `expected_output` C. A renderer log.
-2. Retrieval context for faithfulness should use: A. Actual passages from the run B. All documents ever indexed C. A rewritten gold answer.
-3. A completed blank answer is: A. Always missing capture B. An observed value that can fail contract C. Always a judge outage.
-4. Could relevance still be evaluated if actual answer exists and retrieval capture is absent? A. No B. Only after replacing it C. Yes, with its own input/output requirements.
-5. A mismatch between runtime and golden input means: A. Treat as a paired regression B. Quarantine the join C. Edit the oracle to match.
-6. Are “zero retrieved documents” and “retrieval capture absent” equivalent? A. No B. Always C. Only when exact matching.
-
-**Explained key:** 1 B, references are separate from actuals. 2 A, actual exposure is the faithfulness comparison. 3 B, known blank differs from no capture. 4 C, relevance does not require retrieval. 5 B, outputs from different inputs cannot support the proposed comparison. 6 A, recorded empty and unobserved evidence imply different diagnoses.
-
-### Open interview questions
-
-1. How would you design a collector that never replaces missing observations with expected values?
-2. How do you reproduce a disagreement without joining only on natural-language input?
-3. What parts of a multi-turn interaction would be lost if you concatenate it into one input field?
-
-## 9. Pass checklist
-
-Answer at least 5/6 MCQs and achieve 80/100: evidence provenance and field choice 30, adapter correctness 25, negative tests and outcome reporting 30, reproducible interview reasoning 15. Do not pass if expected material is silently used as an observation or missing required rows disappear from reports.
-
 ## Quick revision sheet
 
 - Goldens describe expectations; runs record actuals; cases connect both with stable identity.
@@ -286,3 +264,6 @@ Answer at least 5/6 MCQs and achieve 80/100: evidence provenance and field choic
 - Route metrics based on their real evidence requirements.
 - Preserve source and run versions before comparison; never grade substituted outputs.
 
+[Open the assignment and quiz](Practice.md#lesson-2)
+
+[Previous](1_DeepEval_Metrics.md) · [Day 8 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_DeepEval_Datasets.md)

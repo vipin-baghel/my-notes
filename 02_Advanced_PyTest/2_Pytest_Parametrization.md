@@ -1,21 +1,38 @@
-# Day 2 -- Advanced Pytest for SDET 3 / GenAI Quality Engineer
+# 2. Parametrization and test data
 
-## Lesson 2: Pytest Parametrization and Test Data
+[Previous](1_Pytest_Fixtures_for_SDET.md) · [Day 2 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Pytest_Hooks_and_Reporting.md)
 
-### Learning objectives
+## Why use parametrization when a Python loop can test all the same inputs?
 
-By the end of this lesson, you should be able to:
+**Parametrization** gives each input row a separate test identity. Suppose day 30 is eligible and day 31 is too late. A failed assertion in a simple loop can stop the remaining rows. Separate test items make each outcome visible and individually runnable.
 
-- Explain why a loop of assertions is not the same as individually collected cases.
-- Write a parameterized test with meaningful, stable case names.
-- Build a small test matrix from business rules, boundaries, and invalid inputs.
-- Predict when pytest builds cases and when it runs their fixture setup.
-- Choose direct, indirect, or fixture parametrization without leaking mutable state.
-- Use collection output to detect missing coverage in a CI run.
+| What you observe | How to interpret it |
+|---|---|
+| One test function with four parameter rows | Pytest normally collects four items. Check their IDs before running them. |
+| The last-day row fails | Rerun just that node ID. The other rows retain their own results. |
+| Two independent parameter lists have two and three values | Stacking them generates six combinations. Use explicit tuples if only selected pairs are valid. |
 
-**Prerequisite:** Day 2 Lesson 1, including the difference between requesting a fixture and calling the value it returns. **Setup:** Python 3.10+ and pytest. Use a new local directory for these files. All order data is made up.
+**Try it yourself**
 
-------------------------------------------------------------------------
+Is day 31 an invalid input or a valid input that fails the eligibility rule?
+
+**Check your reasoning**
+
+It is a valid age with a negative business decision. A negative age can instead violate the input contract. Test a returned False separately from an exception.
+
+### A sample interview answer
+
+> I write a decision table first. I use readable IDs for boundaries and exceptions, then verify the collected cases. If a row describes a resource that needs setup, I pass the configuration through a fixture and build the resource at test time.
+
+---
+
+## Worked examples
+
+Predict the item count before using `--collect-only`. In an indirect parameter, the fixture receives the row through `request.param` and the test receives what that fixture returns.
+
+**Prerequisites** — Day 2 Lesson 1, including the difference between requesting a fixture and calling the value it returns.
+
+**Setup** — Python 3.10+ and pytest. Use a new local directory for these files. All order data is made up.
 
 ## 1. Start with a repeated QA check
 
@@ -28,14 +45,11 @@ Without parametrization, we might write:
 def eligible(status, age_days):
     return status == "delivered" and 0 <= age_days <= 30
 
-
 def test_on_last_day():
     assert eligible("delivered", 30) is True
 
-
 def test_after_last_day():
     assert eligible("delivered", 31) is False
-
 
 def test_cancelled():
     assert eligible("cancelled", 12) is False
@@ -53,8 +67,6 @@ A loop reduces duplication, but if the first assertion fails, the rest of the lo
 
 If one of the three explicit tests fails, how many can pytest still run with default settings? Two others. A fail-fast option such as `-x` would change that. A loop with three unhandled assertions would stop at its first failure regardless of pytest’s default item handling.
 
-------------------------------------------------------------------------
-
 ## 2. Your first parameterized test
 
 Save as `test_02_parametrize.py`.
@@ -62,10 +74,8 @@ Save as `test_02_parametrize.py`.
 ```python
 import pytest
 
-
 def eligible(status, age_days):
     return status == "delivered" and 0 <= age_days <= 30
-
 
 @pytest.mark.parametrize(
     "status,age_days,expected",
@@ -118,8 +128,6 @@ Expected: **4 passed**, then **1 passed**.
 
 Temporarily change the `last-day` row's expected value to `False`. The run should report **1 failed, 3 passed** under default settings. The failure includes the `[last-day]` case ID. Restore the correct value afterward. If you only tested the happy path at day 12, you would miss a change from `<=` to `<`.
 
-------------------------------------------------------------------------
-
 ## 3. Design the matrix before typing rows
 
 Start with the contract. For this lab:
@@ -148,12 +156,10 @@ Save as `test_03_invalid_age.py`.
 ```python
 import pytest
 
-
 def eligible(status, age_days):
     if type(age_days) is not int or age_days < 0:
         raise ValueError("age_days must be a nonnegative integer")
     return status == "delivered" and age_days <= 30
-
 
 @pytest.mark.parametrize(
     "bad_age",
@@ -167,7 +173,6 @@ def test_reject_bad_age(bad_age):
     with pytest.raises(ValueError, match="nonnegative integer"):
         eligible("delivered", bad_age)
 
-
 def test_day_31_is_valid_input_but_not_eligible():
     assert eligible("delivered", 31) is False
 ```
@@ -179,8 +184,6 @@ Check the distinction: the first three test cases pass *because* the input was r
 ### Pause and predict
 
 If you assert that `eligible("delivered", 31)` raises `ValueError`, what would fail, the product or the test? The product matches the written contract; your expected test behavior is wrong. Always compare a surprising failure against the requirement, not just your original assertion.
-
-------------------------------------------------------------------------
 
 ## 4. Three ways to connect test data and setup
 
@@ -195,13 +198,11 @@ Save as `test_04_indirect.py`.
 ```python
 import pytest
 
-
 @pytest.fixture
 def order(request):
     status, age_days = request.param
     print(f"SETUP: build {status}/{age_days}")
     return {"status": status, "age_days": age_days}
-
 
 @pytest.mark.parametrize(
     "order,window,expected",
@@ -236,17 +237,14 @@ Save as `test_05_fixture_parameters.py`.
 ```python
 import pytest
 
-
 @pytest.fixture(params=[("standard", 30), ("short", 14)], ids=["standard", "short"])
 def policy(request):
     name, window = request.param
     return {"name": name, "window": window}
 
-
 def test_last_day_is_included(policy):
     days = policy["window"]
     assert 0 <= days <= policy["window"]
-
 
 def test_following_day_is_outside(policy):
     days = policy["window"] + 1
@@ -271,116 +269,15 @@ Expected: `cancelled`. Use immutable param descriptors such as a tuple of string
 
 ### How many tests did you actually create?
 
-Stacked parametrization can multiply cases. A 2-browser × 3-region × 5-rule matrix creates 30 items. If only some interactions matter, list those explicitly rather than assuming every cross-product is meaningful. For a file-driven case manifest, check that expected IDs exist before collection is allowed to pass. An empty parameter set can produce a skip or other configured result, not evidence that coverage succeeded. Look at **collected and executed IDs**, not only a green badge.
+Two browsers × three regions × five rules gives 30 test items. Write down how many you expect before collection. If your requirements specify only certain combinations, list those pairs explicitly.
+
+When rows come from a file, check that it contains the expected IDs. An empty parameter set can produce a skip. Compare the plan with the IDs collected and executed.
 
 ### Diagnose a surprising selection
 
 If a CI job reports fewer cases after a data edit, collect the test file on the same revision and compare the stable case IDs with the required manifest. A plain count can miss a swap: four collected IDs are not enough if the last-day case was removed and a duplicate happy path replaced it. Pin known case IDs to the scenario rather than row order. Keep credentials or customer identifiers out of IDs because node names may appear in logs and test reports.
 
 Use a quoted node ID for a precise rerun. A filter such as `-k last_day` is useful when you want several matching names, but it is not a substitute for an exact case ID and may match more than one test. Check the collected list if a selector returns nothing. Finally, compare selected cases with **executed results**: passing collection proves a case exists, not that its assertion ran.
-
-------------------------------------------------------------------------
-
-## 5. Practical exercise: build a returns-policy test matrix
-
-Create `test_returns_practice.py`. This is an independent exercise, not a supplied solution.
-
-### Contract
-
-- Standard regions: maximum age 30 days.
-- Short-window regions: maximum age 14 days.
-- Only delivered orders are eligible; cancelled orders are ineligible.
-- Unknown regions, negative ages, strings, and Boolean ages raise `ValueError`.
-- Test rows must have stable, descriptive IDs.
-- Order data must be freshly constructed per indirect case.
-
-### Starter template
-
-```python
-import pytest
-
-
-def can_return(order, region):
-    # TODO: validate known region and age before checking eligibility.
-    raise NotImplementedError
-
-
-@pytest.fixture
-def order(request):
-    # TODO: convert request.param into a fresh dictionary.
-    raise NotImplementedError
-
-
-# TODO: build a valid-input matrix with indirect=["order"].
-# Use explicit expected booleans; include both region boundaries.
-def test_valid_policy_cases():
-    raise NotImplementedError
-
-
-# TODO: add a separate matrix for malformed ages and unknown regions.
-def test_invalid_policy_cases():
-    raise NotImplementedError
-```
-
-### Expected behavior
-
-- Include day 30/31 for standard and day 14/15 for short, one valid cancellation, a day-zero case, and at least four malformed inputs.
-- Capture `--collect-only -q` and explain how its number relates to your rows.
-- Run exactly one named boundary via its quoted node ID.
-- Temporarily invert one expected decision and show which case fails. Restore it before submitting.
-- Explain two potential cross-product combinations you chose not to include, and why.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. What does parametrizing four independent rows normally create?**  
-A. One test item with four assertions · B. Four separately collected items · C. Four fixtures · D. A hook
-
-**Q2. Which is the best exact pair to check an inclusive 30-day upper boundary?**  
-A. 12 and 15 · B. 29 and 30 · C. 30 and 31 · D. 60 and 90
-
-**Q3. What receives a value passed indirectly to a fixture?**  
-A. `request.param` · B. `request.args` · C. `config.param` · D. The terminal log
-
-**Q4. Do pytest's direct parameters automatically deep-copy dictionaries?**  
-A. Always · B. Only using the default scope · C. Only on retries · D. No
-
-**Q5. Two independent stacked dimensions of size 3 and 4 create how many combinations?**  
-A. 3 · B. 4 · C. 7 · D. 12
-
-**Q6. A documented input rejection occurs as expected. What should the test report?**  
-A. A pass · B. An xfail every time · C. A skip · D. Deselected
-
-### Answer key
-
-1. **B.** Each row becomes a separate test item with its own result.
-2. **C.** Test the last allowed day and the first disallowed day.
-3. **A.** The named indirect fixture gets its raw value through `request.param`.
-4. **D.** Parameter objects are passed without automatic copying; don't mutate shared objects.
-5. **D.** Independent stacked dimensions form a Cartesian product.
-6. **A.** The tested behavior met the contract. Negative testing does not mean the test itself should fail.
-
-### Conceptual interview questions
-
-1. A test suite runs one loop over 100 API cases. How would you refactor it to show exactly which independent cases ran without destroying a true multi-step scenario?
-2. When would you give each test different fixture parameters versus giving all consumers of one fixture the same set of variants?
-3. Today the CI console says “green” but the generated dataset has zero cases. What would you check, and how would you stop the report from implying coverage?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 2 pass criteria
-
-- [ ] Explain the difference between collection and execution of a parameterized case.
-- [ ] Produce stable IDs and select one case by its node ID.
-- [ ] Demonstrate independent 30/31 and 14/15 boundary evidence.
-- [ ] Explain direct vs indirect vs fixture parametrization and the no-copy behavior.
-- [ ] Complete the practical exercise with a valid matrix and a separate malformed matrix.
-- [ ] Score at least **5/6** on the MCQs and answer the open questions clearly.
-
-**Submit:** the completed practice file, collection listing, full test output, and the three open answers. Review the assessment before moving to Lesson 3: Hooks and reporting.
 
 ## Quick revision sheet
 
@@ -396,7 +293,9 @@ A. A pass · B. An xfail every time · C. A skip · D. Deselected
 | Boundary pair | Last valid value and first invalid or ineligible value |
 | Empty dataset | Not evidence of test coverage |
 
-**End of Lesson 2 -- Pytest Parametrization for SDET.**
-
 Reference: [Official pytest parametrization guide](https://docs.pytest.org/en/stable/how-to/parametrize.html).
+
+[Open the assignment and quiz](Practice.md#lesson-2)
+
+[Previous](1_Pytest_Fixtures_for_SDET.md) · [Day 2 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Pytest_Hooks_and_Reporting.md)
 

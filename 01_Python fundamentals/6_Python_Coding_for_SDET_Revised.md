@@ -1,24 +1,41 @@
-# Day 1 -- Python for SDET 3 / GenAI Quality Engineer
+# 6. Python coding interview patterns
 
-## Lesson 6: Python Coding for SDET
+[Previous](5_Python_Collections_for_SDET_Revised.md) · [Day 1 guide](README.md) · [Practice](Practice.md#lesson-6) · [Next](SDET_Practical_Assignment_and_Assessment_Revised.md)
 
-### Learning objectives
+## How would you explain a coding solution before writing it?
 
-By the end of this lesson, you should be able to:
+Turn the interview prompt into a testable requirement. For “find duplicates,” first clarify whether the interviewer wants each repeated value once, all repeat events or a frequency report. The same input gives different correct outputs.
 
-- Turn a coding prompt into a clear input/output contract, including empty cases and ties.
-- Count character frequencies with an ordinary dictionary and verify them against `Counter`.
-- Explain why first unique character requires knowing the total frequency before choosing a result.
-- Emit each duplicate once, in the order required by the caller.
-- Define the normalization rules for anagrams before writing comparisons.
-- Solve Two Sum without reusing an index, and test competing pairs.
-- Explain the complexity and point to a test that disproves a plausible wrong solution.
+| What you observe | How to interpret it |
+|---|---|
+| Input A, B, B, A, B | A occurs twice and B occurs three times. |
+| Return each duplicate once when first repeated | B repeats before A. The expected output is B, A. |
+| Return each duplicate once in original appearance order | A appeared first. The expected output is A, B. |
 
-**Prerequisite:** Day 1 Lesson 5 collections: lists, dictionaries, sets and `Counter`.  
-**Setup:** Python 3.10+; no packages, browser, accounts or network needed. Work in an empty practice folder. Save each example in the file shown; copy the Python block, not the transcript beneath it.  
+**Try it yourself**
+
+Can a set by itself return the required encounter order?
+
+**Check your reasoning**
+
+Use a set for membership and a separate list for output order. To emit each repeated value once, remember which ones you already reported.
+
+### A sample interview answer
+
+> I clarify the output, walk through a small counterexample, then choose a data structure. For duplicates I can scan once with sets and a result list. That takes linear time on average and space proportional to the distinct values. I test empty input, multiple repeats and ordering.
+
+---
+
+[Extra practice with the original lesson](6_Python_Coding_for_SDET.md)
+
+## Worked examples
+
+For every problem, write one normal example and one that breaks a shortcut. For Two Sum, try [3, 3] with target 6. Check for the partner before inserting the current index.
+
+**Prerequisites** — Day 1 Lesson 5 collections: lists, dictionaries, sets and `Counter`.
+
+**Setup** — Python 3.10+; no packages, browser, accounts or network needed. Work in an empty practice folder. Save each example in the file shown; copy the Python block, not the transcript beneath it.
 **Study time:** 90–120 minutes including independent practice and review.
-
-------------------------------------------------------------------------
 
 ## 1. Read a coding prompt like a test requirement
 
@@ -35,8 +52,6 @@ For a synthetic QA example, assume the manifest expects `["A", "B", "B"]` becaus
 
 Big-O below describes growth, not wall-clock time. Dictionary and set lookup costs are average-case. `n` denotes the input length and `k` the number of distinct observed values, unless a section says otherwise.
 
-------------------------------------------------------------------------
-
 ## 2. Character frequency: build the dictionary yourself
 
 **Contract:** Accept one string. Return a dictionary counting every character exactly as written; uppercase and lowercase are distinct, and spaces are counted. Empty input returns `{}`. The first appearance of a character determines its display position in this implementation; counts are the required result. A repeated character updates its existing entry.
@@ -50,14 +65,12 @@ Save as `01_frequency.py`.
 ```python
 from collections import Counter
 
-
 def character_frequency(text):
     counts = {}
     for char in text:
         old_count = counts.get(char, 0)
         counts[char] = old_count + 1
     return counts
-
 
 assert character_frequency("") == {}
 assert character_frequency("abb") == {"a": 1, "b": 2}
@@ -89,8 +102,6 @@ Run `python 01_frequency.py`. Expected:
 
 What changes if the input is `"Aa"` and someone lowercases it? Under this contract the answer becomes wrong: two independent keys have been combined to one. If the product wants case-insensitive comparison, change the contract and tests first.
 
-------------------------------------------------------------------------
-
 ## 3. First unique character: count, then return
 
 **Contract:** Given one string, return the earliest **character** whose total count is one. Count case and whitespace exactly. Break ties by original position. Return `None` if no character qualifies, including empty input. Do not return the index, an empty string, or just any unique value.
@@ -102,14 +113,12 @@ Save as `02_first_unique.py`.
 ```python
 from collections import Counter
 
-
 def first_unique(text):
     counts = Counter(text)
     for char in text:
         if counts[char] == 1:
             return char
     return None
-
 
 assert first_unique("swiss") == "w"
 assert first_unique("abac") == "b"
@@ -135,8 +144,6 @@ Counts for `"swiss"` are s:3, w:1 and i:1. On the second pass, reject s, select 
 
 **Complexity:** O(n) average time and O(k) space. **SDET use:** Find the earliest error signature that occurs only once in a synthetic run, so a one-off anomaly is not lost among repeated failures. A unique signature doesn't on its own imply highest severity.
 
-------------------------------------------------------------------------
-
 ## 4. Duplicates: define which occurrence establishes order
 
 **Contract:** Given a list of case-sensitive string IDs, return each repeated ID once. Order by when the **second occurrence** appears, not by where the first appeared and not alphabetically. Empty or all-distinct input returns `[]`. Do not modify the input.
@@ -156,7 +163,6 @@ def duplicate_ids(ids):
             reported.add(case_id)
         seen.add(case_id)
     return result
-
 
 events = ["A", "B", "B", "A", "A"]
 assert duplicate_ids(events) == ["B", "A"]
@@ -185,9 +191,6 @@ Run `python 03_duplicates.py`. Expected:
 
 **Complexity:** O(n) average time and O(k) memory (output also at most O(k)). A nested scan for a previous occurrence can take O(n²). **SDET use:** Flag each repeated execution ID only once in a report, preserving the order in which evidence first became ambiguous. If legitimate retries may reuse an ID, a well-defined attempt identity can replace the case ID; don't label every repeat a product defect.
 
-
-------------------------------------------------------------------------
-
 ## 5. Anagrams: normalize only what the rule allows
 
 **Contract:** Given two strings, return `True` if their character counts match after ignoring case and whitespace. Keep punctuation and digits. Character order does not matter. Empty strings, or strings with only whitespace, are mutually equivalent. No culture-specific punctuation rules or Unicode canonical normalization are assumed.
@@ -199,17 +202,14 @@ Save as `04_anagrams.py`.
 ```python
 from collections import Counter
 
-
 def normalize(text):
     folded = text.casefold()
     return "".join(char for char in folded if not char.isspace())
-
 
 def are_anagrams(left, right):
     left_counts = Counter(normalize(left))
     right_counts = Counter(normalize(right))
     return left_counts == right_counts
-
 
 assert are_anagrams("Dormitory", "Dirty room")
 assert are_anagrams("A\t1", "1a")
@@ -238,8 +238,6 @@ False
 
 **Complexity:** O(n + m) average time and O(n + m) auxiliary space for normalization strings and maps; n and m are the two input lengths. Sorting normalized sequences of lengths N and M costs up to O(N log N + M log M) time. **SDET use:** Compare unordered tag/token counts when the contract declares order irrelevant. For ordered workflow steps, compare sequence equality instead.
 
-------------------------------------------------------------------------
-
 ## 6. Two Sum: look up the partner before storing the current index
 
 **Contract:** Accept a list of integers and an integer target. Return distinct zero-based indices `(i, j)` with `i < j` and `nums[i] + nums[j] == target`. If several pairs are valid, choose the smallest **right** index `j` and then the earliest left index `i` at that right endpoint. Return `None` for no pair, including empty and singleton input. Do not mutate the list.
@@ -257,7 +255,6 @@ def two_sum(nums, target):
             return earliest_index[needed], j
         earliest_index.setdefault(value, j)
     return None
-
 
 assert two_sum([2, 7, 11, 15], 9) == (0, 1)
 assert two_sum([3, 3], 6) == (0, 1)
@@ -298,133 +295,6 @@ At each iteration, the dictionary stores the earliest occurrence of each value b
 
 **Complexity:** O(n) average time and O(k) map space. **SDET use:** For controlled reconciliation fixtures, look for two adjustment entries that sum exactly to an expected amount. Use integer minor units or exact decimal arithmetic when required; a matching sum alone does not establish valid business identity.
 
-------------------------------------------------------------------------
-
-## 7. Practical exercise: build a small automation evidence helper
-
-Work independently in `returns_coding_practice.py`. Keep functions pure. Solve with the pattern you learned rather than copying an earlier function mechanically; the contracts below deliberately change small details. The code is a starter template that raises `NotImplementedError` until completed.
-
-### Starter template
-
-```python
-def status_frequency(statuses):
-    # TODO: count case-sensitive string statuses into a dictionary.
-    raise NotImplementedError
-
-
-def first_unique_status_index(statuses):
-    # TODO: return the first index whose status appears once, else -1.
-    raise NotImplementedError
-
-
-def repeated_run_ids(run_ids):
-    # TODO: list repeats once, ordered by second occurrence.
-    raise NotImplementedError
-
-
-def same_tag_tokens(left, right):
-    # TODO: inputs are lists of strings; preserve repeated tokens and case.
-    # Ignore token order, not whitespace inside a token.
-    raise NotImplementedError
-
-
-def find_adjustment_pair(amounts_minor, target_minor):
-    # TODO: use distinct indices, earliest right then earliest left; no match -> None.
-    raise NotImplementedError
-
-
-# TODO: add your acceptance assertions and two of your own.
-```
-
-### Expected behavior
-
-- `status_frequency(["pass", "fail", "pass"])` returns `{"pass": 2, "fail": 1}`, and the empty list gives `{}`.
-- `first_unique_status_index(["fail", "retry", "fail", "pass"])` returns `1`, and `["fail", "fail"]` returns `-1`.
-- `repeated_run_ids(["R1", "R2", "R2", "R1", "R1"])` returns `["R2", "R1"]`.
-- `same_tag_tokens(["api", "smoke", "api"], ["smoke", "api", "api"])` is true. Replacing one `"api"` with `"API"` is false; identical distinct-token sets with different counts don't match.
-- `find_adjustment_pair([300, 300, 500], 800)` returns `(0, 2)`, and `([300], 600)` supplies no pair.
-- Inputs are unchanged. Add one assertion where an invalid shortcut would look plausible, such as a token count or a competing pair. Run `python returns_coding_practice.py`; completed assertions should finish with no traceback.
-
-------------------------------------------------------------------------
-
-## 8. Interview assessment
-
-Try the quiz and explain each reason before checking the key.
-
-### Multiple-choice questions
-
-**Q1. What is the first value of `counts.get("A", 0)` when the key is absent?**
-
-A. `None`  
-B. `0`  
-C. An empty dictionary  
-D. It raises `KeyError`
-
-**Q2. Under this lesson's first-unique contract, what is the result for `"swiss"`?**
-
-A. `"s"`  
-B. `"w"`  
-C. `"i"`  
-D. `1`
-
-**Q3. Where does B go for duplicates in `["A", "B", "B", "A"]`?**
-
-A. Nowhere, because each ID must occur exactly twice overall  
-B. After A, because A came first  
-C. Before A, because B's second occurrence came first  
-D. Before A only if the result is sorted
-
-**Q4. What do `"aab"` and `"abb"` show about comparing character sets?**
-
-A. Sets remember repeat counts  
-B. Equal character sets can hide a different multiplicity  
-C. Sorting both is always incorrect  
-D. The strings are anagrams
-
-**Q5. Why check the complement before storing the current index?**
-
-A. To make the input sorted  
-B. To allow one element to match itself  
-C. To ensure that a stored partner is a different, earlier position  
-D. To remove duplicate values from the list
-
-**Q6. Why test dictionary membership instead of `if stored.get(needed)` in Two Sum?**
-
-A. Index 0 is a valid stored value but is falsy  
-B. Dictionaries can't store integers  
-C. The condition makes time quadratic  
-D. `get` always raises on a missing key
-
-### Answer key
-
-1. **B.** The explicit fallback is zero, and calling `get` alone doesn't insert the key.
-2. **B.** s repeats; w is the earliest count-one character.
-3. **C.** The order is established by second occurrence.
-4. **B.** Sets discard multiplicity.
-5. **C.** The map contains positions before the current one only.
-6. **A.** Truth testing would miss the present zero index.
-
-### Conceptual interview questions
-
-1. Walk through the dictionary after each character in `"abb"`. Why does first unique then need to inspect the original order again in the taught solution?
-2. Your synthetic result list contains repeated retries. Explain how duplicate order could mean first occurrence or second occurrence, and show a test that distinguishes them.
-3. Explain why Two Sum preserves the earliest left index. Describe how you would update the brute-force baseline and tests if the requested tie rule changed to earliest **left** endpoint first.
-
-------------------------------------------------------------------------
-
-## 9. Lesson 6 pass criteria
-
-- [ ] State each contract in your own words, including ties and no-match cases.
-- [ ] Trace the evolving dictionary or sets by hand for three examples.
-- [ ] Complete all five helper functions and pass the acceptance assertions.
-- [ ] Explain average-case time and space without treating them as physical timings.
-- [ ] Score at least **5 out of 6** on the MCQs.
-- [ ] Answer the three conceptual interview questions clearly.
-
-**Submit:** your completed file, the command and result, and your three interview answers. Review your mistakes before moving to the Day 1 practical assignment and final assessment.
-
-------------------------------------------------------------------------
-
 ## Quick revision sheet
 
 | Pattern | Remember | Typical defect to test |
@@ -436,4 +306,6 @@ D. `get` always raises on a missing key
 | Two Sum | Complement lookup before insertion | Index zero, reuse, tie-break |
 | QA oracle | Write the expected result independently | A plausible output is not a verified pass |
 
-**End of Lesson 6 -- Python Coding for SDET.**
+[Open the assignment and quiz](Practice.md#lesson-6)
+
+[Previous](5_Python_Collections_for_SDET_Revised.md) · [Day 1 guide](README.md) · [Practice](Practice.md#lesson-6) · [Next](SDET_Practical_Assignment_and_Assessment_Revised.md)

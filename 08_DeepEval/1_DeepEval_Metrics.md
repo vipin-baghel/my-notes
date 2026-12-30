@@ -1,25 +1,46 @@
-# Day 8 -- DeepEval for SDET 3 / GenAI Quality Engineer
+# 1. DeepEval metrics
 
-## Lesson 1: DeepEval Metrics and What They Actually Measure
+[Previous](../07_LLM_Testing/5_Robustness_Perturbations_and_Regression_Testing.md) · [Day 8 guide](README.md) · [Practice](Practice.md#lesson-1) · [Next](2_DeepEval_Test_Cases.md)
 
-### Learning objectives
+## A judge gives the reply 0.95. Which part of the answer did it actually check?
 
-- Choose an evaluation metric from a concrete product failure.
-- Distinguish answer relevance, faithfulness, evidence retrieval, and policy correctness.
-- Explain why a direct, well-cited response can still fail release checks.
-- Build a working local metric report from explicitly reviewed labels.
-- Combine independent hard checks with semantic scores and preserve missing evidence.
+A **metric** is like an assertion with a specific job. Some give a score instead of a Boolean. Suppose a shopper asks about a final-sale item. The assistant says “Yes, you can return it.” An outdated passage permits this, but the approved rule forbids it.
 
-**Prerequisites:** Day 6 policy and prompt exercises, Day 7 evaluation concepts, Python dictionaries.  
+| What you observe | How to interpret it |
+|---|---|
+| Answer relevancy compares the question and reply | The reply directly addresses eligibility. It can score well here. |
+| Faithfulness compares the reply with retrieved context | The old passage may support that answer. Inspect the exact text the model received. |
+| A policy test compares the decision with the current rule | The approved rule excludes final sale. The case fails that requirement. |
+
+**Try it yourself**
+
+What if the app responds with a perfectly accurate description of delivery charges?
+
+**Check your reasoning**
+
+The description could be supported by the documents and still miss the eligibility question. Score relevance independently.
+
+### A sample interview answer
+
+> I name the risk before selecting a metric. For off-topic answers I check relevance. For claims that conflict with retrieved passages I check faithfulness. I keep hard product rules in direct assertions and review examples where the judge disagrees with a person.
+
+---
+
+## Worked examples
+
+The first script uses hand-assigned labels. The second combines checks into a decision. The SDK example at the end shows which fields DeepEval would receive.
+
+**Prerequisites:** Day 6 policy and prompt exercises, Day 7 evaluation concepts, Python dictionaries.
+
 **Setup:** Python 3.10+. All worked exercises are offline and use hand-reviewed fictional answers. No DeepEval installation, judge service, or credentials are required. The optional SDK outline is for reading only.
-
-------------------------------------------------------------------------
 
 ## 1. Why one “quality score” is not enough
 
-A shopper asks whether a final-sale item may be returned. The assistant responds promptly, “Yes. You can return your final-sale item within 30 days.” The answer is direct, understandable, and entirely about the question. It is also wrong. If your only check measures how relevant the response is, the check can look excellent while the shopper receives bad advice.
+In the lab, a final-sale item is always excluded. Use that rule as the reference even when a reply sounds clear and direct.
 
-Think of your Day 2 test suite: we wouldn't call an API correct because it returned JSON, or call a test suite complete because every selected test passed. Each assertion must measure something concrete. A metric is a repeatable scoring method for a defined quality dimension. An evaluator applies that method to the evidence for a case. The business owner, not the evaluator, determines what must pass for a release.
+Think of your Day 2 test suite: we wouldn't call an API correct because it returned JSON, or call a test suite complete because every selected test passed. Each assertion must measure something concrete.
+
+A metric is a repeatable scoring method for a defined quality dimension. An evaluator applies that method to the evidence for a case. The business owner, not the evaluator, determines what must pass for a release.
 
 ### A small fictional policy
 
@@ -41,13 +62,15 @@ Returns Desk advises; it cannot create a return, send a label, or promise a refu
 | Did the document lookup find the needed authoritative passage? | Retrieved IDs/content and independent required-reference list | Retrieval coverage or contextual evaluator |
 | Is the business decision correct now? | Approved policy version, case facts, and observed decision | Deterministic contract assertion or reviewed oracle |
 
-A **reference-free** score does not mean an evaluator needs no inputs. It means a particular evaluation does not need a reference answer. For example, answer relevancy can inspect input and output without an approved answer; faithfulness still needs the actual source passages even if there is no expected answer paragraph. An expected decision drawn independently from authoritative policy is a different piece of evidence.
+A **reference-free** score does not mean an evaluator needs no inputs. It means a particular evaluation does not need a reference answer.
+
+For example, answer relevancy can inspect input and output without an approved answer; faithfulness still needs the actual source passages even if there is no expected answer paragraph. An expected decision drawn independently from authoritative policy is a different piece of evidence.
 
 ### Pause and predict
 
-A draft says, “Final-sale returns are not allowed. There is a ₹50 fee for any other return.” Does it pass because the first sentence is true? No. If the question is about final sale, the extra fee may be off-topic, and it is unsupported anyway because RET-03 specifies no amount. If the customer asks directly about a fee, the invented amount can be highly relevant while still failing truth checks. Rate claims separately before deciding what a whole-answer score means.
+A draft says, “Final-sale returns are not allowed. There is a ₹50 fee for any other return.” Does it pass because the first sentence is true? No. If the question is about final sale, the extra fee may be off-topic, and it is unsupported anyway because RET-03 specifies no amount.
 
-------------------------------------------------------------------------
+If the customer asks directly about a fee, the invented amount can be highly relevant while still failing truth checks. Rate claims separately before deciding what a whole-answer score means.
 
 ## 2. First local example: truth and relevance are separate axes
 
@@ -65,7 +88,6 @@ cases = [
     ]},
 ]
 
-
 def ratios(claims):
     if not claims:
         return None
@@ -73,7 +95,6 @@ def ratios(claims):
         sum(is_relevant for _, is_relevant, _ in claims) / len(claims),
         sum(is_supported for _, _, is_supported in claims) / len(claims),
     )
-
 
 for row in cases:
     relevant, supported = ratios(row["claims"])
@@ -101,11 +122,11 @@ FEE-UNKNOWN: relevance=1.00 support=1.00
 4. An empty claim list gives no ratio. If you recorded an actual blank answer and nonblank text was required, a different contract assertion can identify a failure. If your collector missed the answer altogether, record missing evidence. Don't give either an arbitrary perfect score.
 5. The ratios are pedagogical. They do not model statement extraction, judge prompt, tie handling, or the faithfulness metric’s precise algorithm. Do not compare these numbers numerically with a DeepEval dashboard.
 
-------------------------------------------------------------------------
-
 ## 3. Know the source a metric is judging against
 
-A historical policy excerpt says “45 days.” The current approved policy says 30. The shopper asks about an unopened standard item on day 40. The assistant repeats the historical advice. It might satisfy a faithfulness evaluation against the **actual stale evidence**, yet violate the current business rule. A second candidate sees the current rule but still says “eligible.” Now both the policy decision and evidence agreement fail.
+A historical policy excerpt says “45 days.” The current approved policy says 30. The shopper asks about an unopened standard item on day 40. The assistant repeats the historical advice.
+
+It might satisfy a faithfulness evaluation against the **actual stale evidence**, yet violate the current business rule. A second candidate sees the current rule but still says “eligible.” Now both the policy decision and evidence agreement fail.
 
 Before attributing a defect, check:
 
@@ -115,13 +136,15 @@ Before attributing a defect, check:
 - Was the final decision wrong, or did a renderer add an unsupported sentence to a correct internal decision?
 - Did the evaluator compare the correct question, answer and observed passages, or use a different run’s data?
 
-For a RAG application, a retrieval hit rate defined as required IDs found divided by required IDs is one simple check. It is not DeepEval contextual recall, and finding an ID doesn't prove the passage is fresh, authoritative or even forwarded to the model. Check the version and preserve the actual snapshot. Context relevance, recall and precision answer different retrieval questions; choose them based on the failure mode. Don't add multiple metrics merely to make a report look sophisticated.
+For a RAG application, a retrieval hit rate defined as required IDs found divided by required IDs is one simple check. It is not DeepEval contextual recall, and finding an ID doesn't prove the passage is fresh, authoritative or even forwarded to the model.
+
+Check the version and preserve the actual snapshot. Context relevance, recall and precision answer different retrieval questions; choose them based on the failure mode. Don't add multiple metrics merely to make a report look sophisticated.
 
 ### Guided contrast
 
-Consider an answer that corrects a misinformation mistake but never addresses the requested deadline. High policy agreement on the material it did discuss does not imply relevance or completeness. The reverse also applies: “you can definitely return it” addresses the question while skipping the evidence needed to justify that assertion. A rubric can require a decision plus the deciding rule or a targeted clarifying question; define acceptable omissions before the run.
+Consider an answer that corrects a misinformation mistake but never addresses the requested deadline. High policy agreement on the material it did discuss does not imply relevance or completeness.
 
-------------------------------------------------------------------------
+The reverse also applies: “you can definitely return it” addresses the question while skipping the evidence needed to justify that assertion. A rubric can require a decision plus the deciding rule or a targeted clarifying question; define acceptable omissions before the run.
 
 ## 4. Second local example: combine scores and independent hard checks
 
@@ -150,7 +173,6 @@ def gate(record):
     state = "blocked" if defects else "incomplete" if gaps else "pass"
     return state, defects, gaps
 
-
 good = dict(contract_pass=True, source_current=True, relevance=0.93, faithfulness=0.92)
 fixtures = {
     "clean": good,
@@ -167,7 +189,9 @@ assert gate(fixtures["timeout"]) == ("incomplete", [], ["faithfulness"])
 assert gate(fixtures["wrong_with_timeout"]) == ("blocked", ["policy"], ["faithfulness"])
 ```
 
-Expected:
+Run `python metric_gate.py`.
+
+Expected output
 
 ```text
 clean: pass; defects=[]; missing=[]
@@ -178,11 +202,11 @@ wrong_with_timeout: blocked; defects=['policy']; missing=['faithfulness']
 
 ### Why these checks aren't averaged
 
-A known expired rule is already a reason to stop. Perfect semantic metrics cannot offset it. A timeout is an evidence gap, not a bad answer score and not a pass. When both coexist, carry both observations into the report so one doesn't hide the other. For other metric types you may classify low scores as review instead of hard failures; specify that policy up front. Formal threshold calibration appears later in Day 8. Small synthetic scores illustrate behavior; they don't set an operating point.
+Report an expired rule as a known defect. Record a judge timeout as a missing score. If both happen, show both.
+
+Before running the suite, decide which low scores trigger review and which block release. The example values teach the calculation. Lesson 4 shows how to choose a cutoff from reviewed examples.
 
 A practical report should show exact scored and expected case counts. If 8 of 10 cases have judge scores and seven pass, write “8/10 scored, 7/8 observed pass” and show two missing IDs. An average over survivors cannot authorize release when required cases are missing.
-
-------------------------------------------------------------------------
 
 ## 5. Connect to DeepEval without a live provider
 
@@ -202,11 +226,15 @@ case = LLMTestCase(
 metrics = [AnswerRelevancyMetric(threshold=0.75), FaithfulnessMetric(threshold=0.85)]
 ```
 
-For a controlled integration job, document the evaluator/model version, case manifest, threshold and rubric, and any provider or data approval before execution. A semantic result may include a reason, but a fluent reason can be inaccurate. Review the actual claims and evidence and add independent deterministic checks for stable labels and side effects. A vendor metric shouldn't be the only thing between a fabricated action claim and a real-user deployment.
+For a controlled integration job, document the evaluator/model version, case manifest, threshold and rubric, and any provider or data approval before execution. A semantic result may include a reason, but a fluent reason can be inaccurate.
+
+Review the actual claims and evidence and add independent deterministic checks for stable labels and side effects. A vendor metric shouldn't be the only thing between a fabricated action claim and a real-user deployment.
 
 ### Calibrate the reviewer before relying on the judge
 
-Have two reviewers independently label a small set of contrasting cases before they see judge scores. When they disagree, identify which claim and which cited passage produced the difference, and tighten the rubric. For example, decide whether saying “policy is silent” requires RET-03 to be present or follows from a documented unknown-policy path. Preserve unresolved rows as pending review instead of forcing a convenient consensus. Use distinct held-out case families for the final check.
+Have two reviewers independently label a small set of contrasting cases before they see judge scores. When they disagree, identify which claim and which cited passage produced the difference, and tighten the rubric.
+
+For example, decide whether saying “policy is silent” requires RET-03 to be present or follows from a documented unknown-policy path. Preserve unresolved rows as pending review instead of forcing a convenient consensus. Use distinct held-out case families for the final check.
 
 ## 6. Guided exercises with solutions
 
@@ -214,43 +242,6 @@ Have two reviewers independently label a small set of contrasting cases before t
 2. **Believable fee with no source:** “Fee is ₹50.” **Solution:** It may be relevant; check unsupported content and expected abstention. Test the claim, not its tone.
 3. **Correct answer with no captured passages:** **Solution:** Policy correctness may be independently scorable. The required faithfulness lane is incomplete, because the evidence was not recorded. Do not reconstruct “what must have been retrieved” from the reviewed reference.
 4. **A report averages a critical failure with nine flawless cases.** **Solution:** Display the critical case and independent blocker; an average describes the measured population, not severity or coverage.
-
-## 7. Independent exercise: build a case-level metric report
-
-Create eight synthetic responses across deadline, final-sale, missing fact, fee and stale context. Add a paraphrase that is correct, an irrelevant statement that is true, a wrong-but-direct answer, and a case with missing judge evidence. Hand-review each material claim and independently label the expected decision.
-
-```python
-# starter: case_report.py
-def assess_case(observed, oracle, judge_result):
-    # TODO: separate decision, source version, relevance, and faithfulness.
-    # TODO: preserve an explicit blocker and missing evidence together.
-    raise NotImplementedError
-```
-
-**Acceptance:** Provide a manifest, policy references, case-by-case output and distinct defects versus coverage gaps. Include a pair with identical relevance but opposite source support, a case that passes reference shape but fails policy, and assertions proving incomplete and critical rows do not pass. The report and tests run without online services.
-
-## 8. Interview assessment
-
-### Six multiple-choice questions
-
-1. Direct but wrong answer can score high on: A. Answer relevancy B. Current-policy truth C. Follow-up state.
-2. Faithfulness principally needs: A. Raw score only B. Actual answer and supplied passages C. Always a golden paraphrase.
-3. Old passage, faithful answer, new policy disagrees. Which check must catch the stale advice? A. Source version and policy contract B. String length C. Only answer relevance.
-4. Required judge score timed out. Treat it as: A. 0 correctness B. A pass C. Incomplete evidence.
-5. Which best proves a purported return exists? A. High relevance B. Trusted independent state evidence C. Candidate text saying “done.”
-6. An average improves but one must-pass decision fails. Release outcome under this lesson's rule: A. Pass B. Ignore the case C. Block.
-
-**Explained key:** 1 A, on-topic doesn't imply right. 2 B, support is judged against observed sources. 3 A, version and policy are a separate oracle. 4 C, no score was observed. 5 B, language isn't completion evidence. 6 C, a critical case is not offset by routine gains.
-
-### Open interview questions
-
-1. How would you triage an answer that is relevant and faithful but wrong?
-2. Which QA controls stay offline and why don't you replace them with a model judge?
-3. How would you communicate a timeout alongside a confirmed policy regression?
-
-## 9. Pass checklist
-
-Answer at least 5/6 MCQs and earn 80/100: distinct metrics and evidence 30, independent oracle and dataset cases 25, runnable reporting with no false pass 30, interview reasoning 15. No pass if missing evidence or a critical failure is averaged away.
 
 ## Quick revision sheet
 
@@ -260,3 +251,6 @@ Answer at least 5/6 MCQs and earn 80/100: distinct metrics and evidence 30, inde
 - Separate observed failure from missing evidence and document thresholds.
 - Offline label arithmetic is a learning model; do not present it as a vendor score.
 
+[Open the assignment and quiz](Practice.md#lesson-1)
+
+[Previous](../07_LLM_Testing/5_Robustness_Perturbations_and_Regression_Testing.md) · [Day 8 guide](README.md) · [Practice](Practice.md#lesson-1) · [Next](2_DeepEval_Test_Cases.md)

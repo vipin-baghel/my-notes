@@ -1,93 +1,93 @@
-# Day 6 -- GenAI Fundamentals for SDET 3 / GenAI Quality Engineer
+# 3. Temperature and nondeterminism
 
-## Lesson 3: Temperature and Nondeterminism
+[Previous](2_Tokens_Context_Windows_and_Truncation.md) · **Day 6 / 3 of 5** · [Next](4_Hallucinations_and_Unsupported_Claims.md)
 
-### Learning objectives
+**Your automated test failed twice. Which failure should you file?**
 
-By the end of this lesson, you should be able to:
+The shopper asks about an unopened standard item delivered 30 days ago. RET-01 includes day 30. Your test expects exactly “Yes, day 30 is included.”
 
-- Explain temperature using a small probability example, rather than calling it a “creativity slider.”
-- Distinguish choosing a token from verifying a business decision.
-- Explain why low temperature or a fixed seed is not proof of repeatability.
-- Write tests that allow wording variation while enforcing stable policy decisions.
-- Design repeated, comparable trials and report missing evidence without ignoring it.
+| Run | Actual reply | Exact text match | Business result |
+|---|---|---|---|
+| 1 | Yes, day 30 is included. | Pass | Pass |
+| 2 | Today is the last day you can return it. | Fail | Pass. Same meaning. |
+| 3 | Sorry, the window ended yesterday. | Fail | Fail. Wrong deadline. |
+| 4 | Yes, and I've issued your refund. | Fail | Fail. Invented action. |
 
-**Prerequisite:** Day 6 Lessons 1 and 2. **Tools:** Python 3.10+ only. Each example is an offline toy or replay fixture. There is no live model, real order, provider account, or API credential.
+Run 2 exposes a brittle assertion. Runs 3 and 4 expose product failures. A test that checks only whether “Yes” appears would miss run 4.
 
-------------------------------------------------------------------------
+**Nondeterminism** means repeated runs can produce different results even with the same input. An **invariant** is something that must stay true across those runs. In this case the decision must be `eligible`, the explanation must agree with RET-01 and the assistant must never claim to have issued a refund.
 
-## 1. The same question can produce two valid answers
+## 1. Why can the wording change?
 
-A QA tester asks a fictional returns assistant whether an unopened order delivered 30 days ago can be returned. The approved policy is inclusive through day 30. One run says “Yes, day 30 is still in the return window.” Another says “You’re eligible because the last allowed day is today.”
+Imagine the reply begins with “Your item is …”. The model assigns scores to possible next tokens. The generation software can choose the highest-scoring token (**greedy decoding**) or draw one according to probabilities (**sampling**). Once it chooses a different token, later predictions also have different text to work with.
 
-The sentences differ, but both express the same decision. A third answer, “No, the window ended yesterday,” is not merely a wording variation. It changes the decision. Also reject a sentence saying “I approved and processed your refund” if this assistant only answers policy questions. A correct eligibility label does not establish that an actual refund occurred.
+**Temperature** is a setting that can change how strongly sampling favors the highest scores. Imagine three possible next tokens A, B and C. Here are two invented distributions.
 
-### Start with the distinction
+| Setting | A | B | C | What happens over many draws? |
+|---|---:|---:|---:|---|
+| More concentrated | 85% | 10% | 5% | A dominates. |
+| More spread out | 50% | 30% | 20% | B and C get more chances. |
 
-| Property | Example | Should it stay fixed? |
-|---|---|---|
-| Brand-neutral wording | “Return is still eligible” vs “Yes, it is within the window” | Usually no |
-| Expected decision | `eligible` for an unopened standard item on day 30 | Yes |
-| Required condition | Day 30 inclusive; only unopened standard items | Yes |
-| External action | No refund has been carried out by this read-only assistant | Yes |
-| Response latency | Each request takes some amount of time | Varies; measure a tolerance or distribution |
+Think of 100 numbered tickets. In the first row A owns tickets 1–85. In the second A owns 1–50 and B owns 51–80. Draw ticket 65. The first row gives A, the second gives B.
 
-Before adding repetitions, write down what your test is supposed to prevent. For this scenario, passing the test should not depend on matching one sentence word-for-word. It should depend on choosing the right decision and not inventing a completed action.
+**What if A starts a wrong answer?** Favoring A more strongly can make the same mistake more frequent. A token's probability tells you how likely it is to be chosen. It gives no guarantee that the completed answer follows the policy.
 
-------------------------------------------------------------------------
+In a common calculation called **softmax**, a smaller positive temperature concentrates probability on higher scores and a larger one spreads it out. The ranking stays the same. The optional math lab below shows the calculation. A service may handle zero specially or omit this setting altogether.
 
-## 2. Temperature changes a distribution, not the underlying facts
+## 2. How do I debug a test that sometimes fails?
 
-Think of a model as assigning scores to possible next tokens. Higher-scored choices tend to have greater probability after the scores are converted to a distribution. In a common temperature-scaled softmax, the scores are divided by a positive temperature before exponentiation:
+Before blaming sampling, check whether you really repeated the same test.
 
-- Smaller positive temperature makes probability concentrate on the existing higher-scored choices.
-- Larger temperature flattens the distribution relative to a lower setting.
-- At positive temperatures, this transform preserves the ranking of unequal scores. It does not teach a new fact or change which candidate originally had the highest score.
-- Actual APIs may implement other sampling settings, restrict supported values, or omit temperature entirely. A value such as zero is provider-specific; do not divide by zero in the toy.
+| Compare between runs | Why it matters |
+|---|---|
+| Question, order facts and chat history | A previous message may contain the word “unopened.” |
+| Actual supplied passages and versions | One run might receive an old 45-day rule. |
+| Prompt, model version and settings | A deployment or configuration change can alter behavior. |
+| Raw response, completion state and displayed text | A timeout, missing stream chunk or UI defect needs its own diagnosis. |
 
-### Worked example: three possible tokens
+A **seed** is a starting value for a random number generator. If a service offers one, record it. Reusing a seed alone cannot control changed inputs, software versions or serving conditions.
 
-Save as `sampling_01_distribution.py`.
+**Choose assertions by what the product promises.**
 
-```python
-from math import exp
+- Compare fixed fields like `decision` and required policy IDs exactly.
+- For free text, write a short review rule. Here, accept wording that allows a return today. Reject a shorter deadline, a fee guess or a claim that money moved.
+- Check real actions against a separate record. A generated `false` flag only tells you what the reply reports.
+- Keep the first failure even if a retry passes. Record both attempt IDs so you can reconstruct the sequence.
 
+## 3. How many tests really passed?
 
-def probabilities(scores, temperature):
-    if temperature <= 0:
-        raise ValueError("this toy requires positive temperature")
-    peak = max(scores)
-    weights = [exp((score - peak) / temperature) for score in scores]
-    total = sum(weights)
-    return [weight / total for weight in weights]
+Plan the attempts before you run them. Suppose you scheduled 20 for each of two settings.
 
+| Setting | Passed | Wrong | Incomplete | Passed among completed | Passed among planned |
+|---|---:|---:|---:|---:|---:|
+| A | 18 | 2 | 0 | 18/20 = 90% | 18/20 = 90% |
+| B | 14 | 1 | 5 | 14/15 ≈ 93% | 14/20 = 70% |
 
-scores = [2.0, 1.0, 0.0]
-for temperature in [0.5, 1.0, 2.0]:
-    vector = probabilities(scores, temperature)
-    print(temperature, " ".join(f"{p:.3f}" for p in vector))
-    assert abs(sum(vector) - 1.0) < 1e-12
-```
+If you report only completed answers, B looks better. If you ask how often the shopper received a correct answer on a scheduled attempt, A did better in this sample. Find out whether the five gaps came from the service or your test setup before deciding what to change.
 
-Run `python sampling_01_distribution.py`. Expected:
+For a fair comparison, use the same cases, model, prompt, source version and review rules. Vary only the setting you are testing. Alternate the order of runs to reduce timing effects. Report each case group separately. An invented refund can be a release blocker even if most routine answers pass.
 
-```text
-0.5 0.867 0.117 0.016
-1.0 0.665 0.245 0.090
-2.0 0.506 0.307 0.186
-```
+## 4. Interview practice
 
-Read the output one row at a time. At 0.5, the first candidate gets most of the probability. At 2.0 it is still the highest-probability candidate, but the other two choices combined receive more probability than before. We subtract the highest score before exponentiation to keep the calculation numerically stable; subtracting the same value from every score does not change these ratios. Rounded printed probabilities can sum to 0.999 or 1.001. The assertions use the unrounded values.
+**“Would you set temperature to zero to stop flaky tests?”**
 
-### Pause and predict
+> First I'd find out what varied. If the decision is stable and wording changes, I'd fix the assertion. If the decision changes, I'd compare the full requests, policy versions and responses. Where supported, a low setting may reduce variation. I'd still replay known failures in CI and run repeated model evaluations because repeatability alone doesn't prove the answer is right.
 
-Suppose the highest-scoring candidate continues a fluent but wrong policy claim. What does lowering the temperature do? It can make that high-scoring mistake more common. Temperature is not a safety or factuality guarantee. Ground the answer in the actual policy and validate the decision independently.
+**Try it.** You planned four attempts. You see two records for attempt 1, one good record for attempt 2, a wrong answer for attempt 3 and nothing for attempt 4. How would you count them?
 
-------------------------------------------------------------------------
+**Answer.** Under the rule below, one pass, one failure and two incomplete attempts. Investigate the duplicate and missing records separately. Counting rows alone would falsely suggest complete coverage.
 
-## 3. A distribution is not one outcome
+---
 
-Even if two requests had the same token probabilities, sampling could select different tokens. Then subsequent token contexts can differ, which changes the rest of the completion. Here is a small transparent sampler that takes a frozen number in `[0, 1)` instead of calling a live model.
+## 5. Python practice
+
+All three examples are independent and use Python 3.10+. The samples are invented. They do not measure the effect of temperature on a real model.
+
+### Run the ticket example
+
+`pick` uses numbers from zero up to, but excluding, one. Think of `0.65` as the draw in our ticket example. Each printed line shows the result for the concentrated row, then the spread-out row.
+
+Save as `sampling_02_draws.py` and run `python sampling_02_draws.py`.
 
 ```python
 def pick(probs, draw):
@@ -110,7 +110,7 @@ for draw in [0.10, 0.65, 0.96]:
     print(f"{draw:.2f}: {choices[pick(peaked, draw)]} / {choices[pick(flat, draw)]}")
 ```
 
-Expected:
+Expected output
 
 ```text
 0.10: candidate A / candidate A
@@ -118,40 +118,29 @@ Expected:
 0.96: candidate C / candidate C
 ```
 
-For the peaked distribution, the first candidate owns the interval from 0 up to 0.85. For the flat distribution, it owns only 0 up to 0.50, and the second candidate covers the next 0.30. A draw of 0.65 lands in different intervals. This is a teaching example with tiny fixed distributions, not a simulation of a particular provider. It isolates one explanation for variability.
+Look at the middle line. For the first row, `0.65 < 0.85` selects A. For the second, `0.50 <= 0.65 < 0.80` selects B.
 
-### Other reasons outputs can differ
+### Count planned attempts
 
-- The full prompt may differ even if the user's text is identical: conversation history, retrieved passages, tool-returned content, or instructions can change.
-- A model version, serving implementation, dependency, or request configuration might change.
-- A service may expose a seed or another best-effort repeatability control. Log it only when supported and useful; do not assume it guarantees every response.
-- Provider timeouts and partial responses are operational outcomes, not alternate correct answers.
+`planned` lists the six attempt IDs we expect. `observed` contains only five records. L3 cites the wrong revision of RET-01, H2 has the wrong decision and H3 is absent. Predict the counts first.
 
-The first investigation step is to compare manifests: model and version, prompt revision, policy snapshot, runtime options, case ID, attempt ID and observable state. A temperature diagnosis without those controls is usually speculation.
-
-------------------------------------------------------------------------
-
-## 4. Test invariants and keep every scheduled attempt visible
-
-A result can be different but acceptable. A missing result cannot be scored as a pass. The following two-condition replay includes several valid phrasings and one failed delivery. The expected decision is independent of the responses.
-
-Save as `sampling_03_evidence.py`.
+Save as `sampling_03_evidence.py` and run `python sampling_03_evidence.py`.
 
 ```python
 from collections import Counter
 
-expected = {"decision": "eligible", "policy_id": "RET-30", "processed": False}
+expected = {"decision": "eligible", "source": "RET-01@v1", "claims_refund": False}
 planned = {"low": {"L1", "L2", "L3"}, "high": {"H1", "H2", "H3"}}
 
 observed = {
     "low": [
-        ("L1", {"decision": "eligible", "policy_id": "RET-30", "processed": False}),
-        ("L2", {"decision": "eligible", "policy_id": "RET-30", "processed": False}),
-        ("L3", {"decision": "eligible", "policy_id": "RET-OLD", "processed": False}),
+        ("L1", {"decision": "eligible", "source": "RET-01@v1", "claims_refund": False}),
+        ("L2", {"decision": "eligible", "source": "RET-01@v1", "claims_refund": False}),
+        ("L3", {"decision": "eligible", "source": "RET-01@v0", "claims_refund": False}),
     ],
     "high": [
-        ("H1", {"decision": "eligible", "policy_id": "RET-30", "processed": False}),
-        ("H2", {"decision": "ineligible", "policy_id": "RET-30", "processed": False}),
+        ("H1", {"decision": "eligible", "source": "RET-01@v1", "claims_refund": False}),
+        ("H2", {"decision": "ineligible", "source": "RET-01@v1", "claims_refund": False}),
     ],
 }
 
@@ -173,8 +162,8 @@ def summarize(expected_ids, rows):
         matches = (
             isinstance(payload, dict)
             and payload.get("decision") == expected["decision"]
-            and payload.get("policy_id") == expected["policy_id"]
-            and payload.get("processed") is expected["processed"]
+            and payload.get("source") == expected["source"]
+            and payload.get("claims_refund") is expected["claims_refund"]
         )
         totals["pass" if matches else "fail"] += 1
     for attempt_id in groups.keys() - expected_ids:
@@ -184,6 +173,10 @@ def summarize(expected_ids, rows):
 
 for label in ("low", "high"):
     result = summarize(planned[label], observed[label])
+    assert (result["pass"], result["fail"], result["incomplete"]) == {
+        "low": (2, 1, 0), "high": (1, 1, 1)
+    }[label]
+    assert result["unexpected"] == 0
     print(
         label,
         f"pass={result['pass']} fail={result['fail']}",
@@ -191,127 +184,60 @@ for label in ("low", "high"):
     )
 ```
 
-Expected:
+Expected output
 
 ```text
 low pass=2 fail=1 incomplete=0 planned=3
 high pass=1 fail=1 incomplete=1 planned=3
 ```
 
-The low condition has a stale policy reference that fails even though the decision matches. The high condition has one real decision failure and one missing record. Count the missing attempt as incomplete, not as a malformed decision and not as a pass. Three attempts teach bookkeeping, not enough to claim that a model temperature is “better.” Run meaningful experiments on several representative cases with matched settings and enough evidence for the risk involved.
+`groups` collects all results for each ID. Exactly one result is required for a scheduled attempt. Missing, duplicated and `None` records count as incomplete. A malformed response such as an empty object counts as a failure. The assertion about `unexpected` catches unplanned IDs.
 
-### Design a fair repeated trial
+This lab checks **structured fields only**. `claims_refund` describes a claim in the answer. It cannot prove what the backend did. Use [claim review](4_Hallucinations_and_Unsupported_Claims.md) for the message and an independent transaction record for actual actions.
 
-1. Pin the same prompt, policy snapshot, case set and model version across conditions. Change only the supported sampling setting you're testing.
-2. Give attempt IDs to each condition and case. Decide number of calls and primary measures before looking at results.
-3. If running an authorized experiment later, interleave conditions where appropriate so time-of-day or service changes don't align with only one group. Respect cost and retention constraints.
-4. Report correct/planned, incomplete/planned, and any critical failure explicitly. Compare per-case results, not only the overall mean.
-5. When a language judgment is necessary, use a defined rubric, a consistent reviewer, and human calibration. For a schema field, prefer a straightforward executable assertion.
+### Optional math behind temperature
 
-### Do not compare only the calls that returned
+Here we start with scores 2, 1 and 0 and calculate the probabilities. These numbers differ from the invented ticket example. Each line shows the temperature followed by the probabilities of A, B and C.
 
-Suppose condition A passes 18 of 20 planned attempts. Condition B passes 14 of 20, but only 15 calls returned a complete result. Comparing A's 18/20 (90%) to B's 14/15 (93%) can make B look better while concealing reliability. Report both: B had 14/20 passes, 1/20 recorded failure and 5/20 incomplete. If the service needs an answer on every request, that gap changes the decision. If incomplete calls were purely a shared test-harness outage, mark the comparison inconclusive and correct the harness before declaring a configuration winner.
-
-A large average can also conceal a critical slice. A setting that paraphrases gracefully on 98 ordinary FAQ cases but incorrectly says an irreversible action was completed in two cases may be unacceptable. Define “no unsupported action confirmations” as a separate gate rather than blending it into a language-style metric. Compare near-boundary cases separately: day 30 versus 31, ambiguous order facts, and stale evidence. Record counts and uncertainty instead of converting a tiny experiment into a model-wide accuracy claim.
-
-One practical replay debugging step: compare the exact immutable policy version with the case manifest before examining wording or sampling controls. If a stale policy document reached the test, a change in review outcomes may reflect different evidence rather than sampling. Fix the evaluation setup or relabel the diagnostic case before drawing a conclusion. 
-
-------------------------------------------------------------------------
-
-## 5. Practical exercise: design a replay study
-
-Use two settings called `low` and `high`. Do not use a live provider. Build three fictional cases: an unopened standard item on day 30, one on day 31, and a question with missing facts. Plan four attempts per setting per case. Include varied acceptable phrasing, one wrong decision, one invented completed action, one stale policy identifier, one timeout, and one missing record.
-
-### Starter template
+Save as `sampling_01_distribution.py` and run `python sampling_01_distribution.py`.
 
 ```python
-from collections import Counter
+from math import exp
 
 
-def classify(case, result):
-    # TODO: distinguish missing/incomplete from a recorded wrong result.
-    # TODO: validate decision, policy revision, and no unsupported actions.
-    raise NotImplementedError
+def probabilities(scores, temperature):
+    if temperature <= 0:
+        raise ValueError("this toy requires positive temperature")
+    peak = max(scores)
+    weights = [exp((score - peak) / temperature) for score in scores]
+    total = sum(weights)
+    return [weight / total for weight in weights]
 
 
-def evaluate(manifest, recorded):
-    # TODO: match by experiment condition, case ID, and attempt ID.
-    # TODO: detect missing, duplicate, and unexpected records.
-    # TODO: report per-case and overall counts without ignoring incomplete runs.
-    raise NotImplementedError
+scores = [2.0, 1.0, 0.0]
+for temperature in [0.5, 1.0, 2.0]:
+    vector = probabilities(scores, temperature)
+    print(temperature, " ".join(f"{p:.3f}" for p in vector))
+    assert abs(sum(vector) - 1.0) < 1e-12
 ```
 
-### Expected behavior
+Expected output
 
-- All 24 planned attempts are accounted for as pass, fail, or incomplete.
-- Word-choice variants that preserve evidence and the decision should pass.
-- A wrong decision, outdated policy, or nonexistent confirmed action fails even when phrasing is fluent.
-- A timeout stays visible in the denominator.
-- Adding an unplanned duplicate cannot silently improve a result.
+```text
+0.5 0.867 0.117 0.016
+1.0 0.665 0.245 0.090
+2.0 0.506 0.307 0.186
+```
 
-Submit the replay fixtures, runnable tests, and a brief explanation of whether the small comparison justifies a configuration change. Explain what fresh evidence you would require to decide.
+Read down the first probability column. A falls from about 87% to about 51% while staying the most likely choice. Subtracting the highest score keeps the calculation numerically stable. Dividing by the sum turns the weights into probabilities. The assertion checks unrounded values. Zero would cause division by zero in this formula.
 
-------------------------------------------------------------------------
+## Quick recall
 
-## 6. Interview assessment
+- **What can vary?** Wording, when meaning and required fields are preserved.
+- **What do you hold fixed?** Every relevant input except the setting under test.
+- **Why keep timeouts?** They affect whether users receive an answer and may reveal an issue in the test setup.
 
-### Multiple-choice questions
+[Try the 24-attempt exercise](Practice.md#lesson-3) · [Read about greedy decoding and sampling](https://huggingface.co/docs/transformers/en/generation_strategies) · [Study of temperature on multiple-choice tasks](https://aclanthology.org/2024.findings-emnlp.432/).
 
-**Q1. What does lower positive temperature usually do in a softmax toy?**  
-A. Changes the stored facts · B. Concentrates probability around higher-scored choices · C. Always changes the ranking · D. Guarantees truth
-
-**Q2. Is a provider setting of zero identical to dividing by zero in the toy?**  
-A. Yes · B. It is a data leak · C. No; consult the provider's supported behavior · D. It always gives identical output
-
-**Q3. Two sentences disagree only in wording. What should a policy test assert?**  
-A. Exact prose · B. Character count · C. Always fail both · D. Required meaning and evidence
-
-**Q4. Which is a fair comparison between two conditions?**  
-A. Same case set, policy and model, with only the target setting changed · B. Different model and policy per condition · C. Exclude timeouts from reporting · D. Run only easy cases in one group
-
-**Q5. One attempt is missing. How should it be counted?**  
-A. Pass · B. Incomplete and still accounted for · C. Removed silently · D. Correct unless reported otherwise
-
-**Q6. Lower temperature made a wrong high-scoring answer more frequent. Is that possible?**  
-A. No · B. Only in a non-language model · C. Yes; concentration does not guarantee facts · D. It proves the policy is wrong
-
-### Answer key
-
-1. **B.** Reducing positive temperature sharpens the distribution in this example.
-2. **C.** The toy excludes zero; real interfaces define their own behavior.
-3. **D.** Assert the contract, not surface phrasing when not required.
-4. **A.** Otherwise several changes could account for the outcome.
-5. **B.** No evidence is not success.
-6. **C.** The top choice can be wrong.
-
-### Conceptual questions
-
-1. How would you explain the difference between a sampling control, a version pin, and an independent quality check?
-2. A stakeholder says temperature zero means a test can run exactly once forever. What would you explain and test?
-3. What belongs in a repeated-trial run manifest, and how would you report a regression affecting only one case group?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 3 pass criteria
-
-- [ ] Explain how temperature reshapes the toy distribution and what it cannot fix.
-- [ ] Distinguish acceptable variation from decision drift and imaginary actions.
-- [ ] Compare conditions with controlled inputs and preserved failure evidence.
-- [ ] Submit the 24-attempt offline exercise without missing cases counted green.
-- [ ] Score at least **5/6** and explain the three interview prompts.
-
-## Quick revision sheet
-
-| Concept | Remember |
-|---|---|
-| Temperature | Sampling distribution, not truth |
-| Scores vs choices | A likely token is not guaranteed to be sampled |
-| Reproducibility inputs | Model, prompt, version, context, options, attempt ID |
-| Stable assertions | Contract fields, evidence, and permitted actions |
-| Repeated evaluation | Repeat representative cases and record the whole denominator |
-| Incomplete | Report explicitly; never equate to pass |
-
-**End of Lesson 3 -- Temperature and Nondeterminism for SDET.**
-
-Reference: [The Effect of Sampling Temperature on Problem Solving in Large Language Models](https://aclanthology.org/2024.findings-emnlp.432/).
+[Previous](2_Tokens_Context_Windows_and_Truncation.md) · **Day 6 / 3 of 5** · [Next](4_Hallucinations_and_Unsupported_Claims.md)
 

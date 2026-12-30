@@ -1,24 +1,42 @@
-# Day 5 -- SQL and Debugging for SDET 3 / GenAI Quality Engineer
+# 5. Debugging SQL and API mismatches
 
-## Lesson 5: SQL Debugging and Evidence
+[Previous](4_API_to_Database_Validation.md) · [Day 5 guide](README.md) · [Practice](Practice.md#lesson-5) · [Day 6](../06_GenAI_Fundamentals/README.md)
 
-### Learning objectives
+## The API says zero and your query says one. Which one is wrong?
 
-By the end of this lesson, you should be able to:
+Start by finishing the sentence “one what?” An order with one pending refund has one attempt and zero settled refunds. The API and query may each be counting exactly what they were asked to count. Find the intended definition before changing either one.
 
-- Separate setup failure, a broken validation query, delayed state, and a product defect.
-- Trace a synthetic API result to the right database records without assuming first-match means correct-match.
-- Diagnose a row-count discrepancy by looking at the grain of each table.
-- Use a bounded state check only when the written contract permits eventual consistency.
-- Write a small, reproducible defect report and an independent regression test.
+| What you observe | How to interpret it |
+|---|---|
+| The base query returns no order | Check environment, fixture creation, order key and transaction visibility. |
+| The order exists but disappears after a status filter | Inspect the left join. A WHERE condition on the child can remove the parent you meant to keep. |
+| The order is present but the amount doubled after another join | List the detail IDs on both sides and look for repeated pairs before adding DISTINCT. |
 
-**Prerequisites:** Day 5 joins, subqueries, transactions, and API-to-database validation. **Setup:** Python 3.10+ and the standard-library `sqlite3` module. Use only the given in-memory fixtures. No real database, live service, or customer data is involved.
+**Try it yourself**
 
-------------------------------------------------------------------------
+Would you add a five-second delay whenever the database disagrees with the response?
+
+**Check your reasoning**
+
+Only wait when the product allows delayed visibility. Define a deadline and poll for the specific state. If the contract promises immediate visibility, record the first mismatch. A later match should not erase it.
+
+### A sample interview answer
+
+> I reproduce with one known order, verify the environment and keys, then add joins and filters one at a time. I compare raw rows before totals and check when the data should become visible. I report the smallest query that demonstrates the mismatch and its expected result.
+
+---
+
+## Worked examples
+
+Start with the O-12 example. Write separate assertions for “the order exists” and “its settled count is zero.” The final replay uses a sequence of observations, so no real sleep is needed.
+
+**Prerequisites** — Day 5 joins, subqueries, transactions, and API-to-database validation.
+
+**Setup** — Python 3.10+ and the standard-library `sqlite3` module. Use only the given in-memory fixtures. No real database, live service, or customer data is involved.
 
 ## 1. Start with a failure that looks like a product defect
 
-A returns API displays “0 refund attempts” for order `O-12`. The automation report says “expected 1.” A developer says the order was never seeded. Which is right?
+A returns API displays “0 settled refunds” for order `O-12`. The automation report says “expected 1.” A developer says the order was never seeded. Which is right?
 
 You cannot tell from those two numbers. First name the assertion:
 
@@ -55,8 +73,6 @@ O-21 missing
 ```
 
 A wrong test input can produce a valid lookup for the wrong entity. Always pin identifiers before inspecting aggregates. The bound parameter is data; the SQL statement is unchanged. In a real authorized QA environment, check environment, database/schema, build revision, fixture label, IDs, and time before declaring a mismatch. Do not dump a real database record into a bug report to make this check.
-
-------------------------------------------------------------------------
 
 ## 2. Isolate the query before blaming the API
 
@@ -107,8 +123,6 @@ Trace `O-12`. In the first query, it joins to its pending child, then the `WHERE
 
 You change the second query to `COUNT(*)`. Which orders now get the wrong count? O-12 and O-13. O-11 still has two settled child rows. A regression that asserts only O-11 would miss the mistake.
 
-------------------------------------------------------------------------
-
 ## 3. Check the grain before adding DISTINCT
 
 The **grain** of a table says what one row represents. An order can have more than one refund and more than one event. If you join both detail tables and then sum refund amounts without grouping the two sides first, each refund can be repeated once per event.
@@ -151,17 +165,14 @@ Correct refund amount: 500
 
 There are two real refunds of 250. They are not duplicates just because the values are equal. `SUM(DISTINCT amount_minor)` drops one legitimate payment. To add event information to an order-level report, aggregate refund totals to one row per order and event counts to one row per order **before** joining those aggregates. Compare an independently computed control total for one order against the report. To debug ordering, add an explicit `ORDER BY` to diagnostic queries rather than trusting whatever order the engine returns.
 
-------------------------------------------------------------------------
-
 ## 4. Timing: when to wait, and when waiting hides a bug
 
 Some APIs guarantee synchronous visibility. If an API says a refund is settled and the contract requires an immediate read to reflect that status, the first stale read is a defect candidate. Polling until green would hide it. Other APIs return an accepted status and document a bounded propagation period. In that case use a bounded polling observation and retain the last result.
 
-The next example simulates successive reads. It does not start a service or sleep.
+Save as `debug_04_poll.py` and run `python debug_04_poll.py`. The example simulates successive reads without a running service or a real delay.
 
 ```python
 from itertools import islice
-
 
 def verify_visibility(reads, allowed_polls):
     last = "none"
@@ -170,7 +181,6 @@ def verify_visibility(reads, allowed_polls):
             return f"confirmed at observation {attempt}"
         last = status
     return f"not confirmed; last observation: {last}"
-
 
 trace = ["pending", "pending", "settled"]
 print("Immediate:", verify_visibility(trace, 1))
@@ -192,7 +202,13 @@ The same observations produce different verdicts under different contracts. A ti
 
 A second reason for temporary absence is the test itself. If the seed write is uncommitted in connection A and your application reads through connection B, B usually cannot see that uncommitted row. Similarly, two independent connections to SQLite `:memory:` each have their own private database by default. In both cases the symptom is a missing record, but waiting in B will not fix a never-committed write or an entirely different database. Describe where setup happened and what read source your test queried before naming a timing defect.
 
-Work through this diagnosis without touching the database: setup logs say `fixture created O-12`, the API returns not-found, and a debug SELECT through the same setup connection shows O-12. This is useful but not conclusive; you still don't know that the service used the same committed store. In a disposable test environment, make the write boundary explicit, verify the application points to the intended fixture store, and then repeat the same request. Report which observation changed. If transactions are deliberately rolled back to isolate tests, design your regression so the setup and observation share the intended transaction boundaries, rather than adding a commit that leaks fixtures into other tests.
+Suppose setup logs “created O-12,” the API says “not found,” and a query on the setup connection finds O-12.
+
+1. Check whether setup and the API use the same database.
+2. Identify which connection wrote the row and whether another connection could see it yet.
+3. Reproduce in a disposable test environment with explicit transaction boundaries. Record which observation changes.
+
+If the suite relies on rollback for isolation, adding a commit could leak data into another test. Design the fixture so the service can see the intended rows and cleanup still works.
 
 For a service that reads a replica, prefer the read source specified in the test contract. Changing your validation query from a replica to a primary merely to turn tests green may hide an actual user-visible lag problem. If you use both for diagnosis, document which source each observation represents and why the expectation differs.
 
@@ -207,102 +223,6 @@ For a service that reads a replica, prefer the read source specified in the test
 
 For an AI-generated test report, “passed” is an assertion made by the report. Verify the actual record or run evidence if the user asked for proof of execution. A trace alone can show an operation was attempted, not that the external state matches the claim.
 
-------------------------------------------------------------------------
-
-## 5. Practical exercise: build a reproducible diagnosis
-
-In a new `test_sql_debugging.py` file, create a fixture with:
-
-- `O-A`: two settled refunds with the same amount plus one pending refund.
-- `O-B`: one pending refund and no settled refunds.
-- `O-C`: no refund records.
-- Two order events for `O-A`.
-
-Use SQLite `:memory:`. First confirm every order exists. Separately report settled count and settled total for each order. Add the event count without doubling the totals. Introduce the two bugs from Sections 2 and 3 one at a time and record the evidence.
-
-### Starter template
-
-```python
-import sqlite3
-from contextlib import closing
-
-
-def read_report(db, order_id):
-    # TODO: preserve the parent and aggregate at the correct grain.
-    # Return a tuple (settled_count, settled_minor, event_count) or None for unknown ID.
-    raise NotImplementedError
-
-
-def verify_case(db, order_id, expected):
-    actual = read_report(db, order_id)
-    assert actual == expected, f"{order_id}: expected {expected}, observed {actual}"
-
-
-def exercise():
-    with closing(sqlite3.connect(":memory:")) as db:
-        # TODO: create and seed your synthetic tables.
-        # TODO: assert known orders, an unknown order, and a faulty-query guard.
-        raise NotImplementedError
-```
-
-### Expected behavior
-
-If each settled refund for O-A is 250 minor units, the result must be `(2, 500, 2)`. O-B and O-C have zero settled counts and totals; they are still valid result rows. An unknown order must be distinct from an order with zeros. Include a simulated pending-to-settled trace and explain whether it passes under a synchronous contract versus a bounded asynchronous one.
-
-### Write a defect note after you isolate the layer
-
-Use these fields: **summary, contract, synthetic setup, one reproducing step, actual versus expected, evidence, likely layer, and suggested regression**. Write “the report query returns six joined rows when two refunds should contribute” instead of “the database is broken.” If you changed two things before the failure went away, repeat the experiment one change at a time before claiming causality.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. What should you verify before comparing two totals?**  
-A. Only the formatter · B. Environment, identity, and contract · C. The test name · D. Count parity alone
-
-**Q2. A LEFT JOIN drops parents when a condition on child status is put in WHERE. Why?**  
-A. Every left join is inner · B. Only primary keys can filter rows · C. The condition removes rows without a matching settled child after the join · D. COUNT changes input values
-
-**Q3. Why could SUM(DISTINCT amount) be wrong for duplicate join rows?**  
-A. Equal actual refunds can both be legitimate · B. DISTINCT never removes a value · C. SUM takes strings only · D. The precision always changes
-
-**Q4. API contract says results are visible immediately. Should the test poll until stale data becomes correct?**  
-A. Always · B. Only on Sundays · C. Use unbounded retries · D. No; doing so can hide a contract failure
-
-**Q5. A bounded asynchronous check misses its deadline. What's the defensible conclusion?**  
-A. Pass · B. Not confirmed within the deadline · C. It must never occur · D. Ignore the case
-
-**Q6. A test ran a query for the wrong order ID. What first evidence matters?**  
-A. The exact synthetic ID and fixture provenance · B. Only the row count · C. An unrelated query · D. Every database row
-
-### Answer key
-
-1. **B.** Same shape or totals cannot rescue mismatched sources.
-2. **C.** The filter acts after the join. Put it at the matching boundary if you need all parents.
-3. **A.** Separate logical results can share a numeric amount.
-4. **D.** Verify the timing contract, not just eventual agreement.
-5. **B.** A bounded observation cannot prove "never"; it can show the requirement wasn't established.
-6. **A.** Trace identity from input to fixture and observation.
-
-### Conceptual interview questions
-
-1. Walk through a report that shows a doubled total only for orders with several events. How would you expose the earliest wrong layer?
-2. How would you show the difference between “order absent,” “order present but no settled refund,” and “refund settling asynchronously”?
-3. What would go in a minimal redacted bug report, and what evidence would you keep out of it?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 5 pass criteria
-
-- [ ] Show a wrong ID or fixture comparison without mistaking it for a product defect.
-- [ ] Reproduce an ON-versus-WHERE difference and explain zero vs absent.
-- [ ] Demonstrate row multiplication, including why DISTINCT on the amount fails.
-- [ ] Demonstrate synchronous versus bounded asynchronous expectations.
-- [ ] Submit practical fixture, queries, failure evidence, and the regression check.
-- [ ] Score at least **5/6** and answer the three open questions.
-
 ## Quick revision sheet
 
 | Concept | Remember |
@@ -315,5 +235,7 @@ A. The exact synthetic ID and fixture provenance · B. Only the row count · C. 
 | Timing | Poll only under a documented asynchronous contract |
 | Evidence | Record minimal actual vs expected and the first divergent layer |
 
-**End of Lesson 5 -- SQL Debugging and Evidence for SDET.**
+[Open the assignment and quiz](Practice.md#lesson-5)
+
+[Previous](4_API_to_Database_Validation.md) · [Day 5 guide](README.md) · [Practice](Practice.md#lesson-5) · [Day 6](../06_GenAI_Fundamentals/README.md)
 

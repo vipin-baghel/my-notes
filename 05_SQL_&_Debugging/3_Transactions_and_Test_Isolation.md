@@ -1,24 +1,40 @@
-# Day 5 -- SQL and Debugging for SDET 3 / GenAI Quality Engineer
+# 3. Transactions and test isolation
 
-## Lesson 3: Transactions and Test Isolation
+[Previous](2_SQL_Subqueries_and_Aggregates.md) · [Day 5 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_API_to_Database_Validation.md)
 
-### Learning objectives
+## Your test inserted a refund and read it back. Has another connection seen it?
 
-By the end of this lesson, you should be able to:
+A **transaction** groups related operations. Imagine saving a refund and the matching ledger entry. If the second write fails, the application should roll back the first so neither change remains. Check this with an independent connection where appropriate.
 
-- Trace a refund write before and after commit or rollback.
-- Explain why a successful statement does not prove a committed business operation.
-- Use two local connections to distinguish a writer's view from an independent observer's view.
-- Prove that a paired write rolls back as a unit after an intentional failure.
-- Choose between rollback cleanup, a disposable database and isolated committed fixtures.
-- Explain what these tests prove and what they do not prove about production concurrency.
+| What you observe | How to interpret it |
+|---|---|
+| The writer can read its new record before commit | This proves the writer sees its own change. |
+| A separate reader sees no record in this exercise | The writer has not committed. Use the same database file and check when the reader starts its transaction. |
+| The writer commits and a fresh read sees the record | The change is visible to that reader. Check the related ledger entry too. |
 
-**Prerequisite:** Day 5 joins and subqueries; Python exceptions.  
-**Setup:** Python 3.10+ with built-in `sqlite3`. All records and databases are synthetic. No server, external connection, credentials or packages are needed.
+**Try it yourself**
+
+Can a test undo a service’s committed write by rolling back its own connection?
+
+**Check your reasoning**
+
+No. A rollback affects that connection’s current transaction. Use an isolated database, test-specific records or explicit cleanup for writes committed elsewhere.
+
+### A sample interview answer
+
+> I test both the success path and a forced failure between related writes. I verify the committed state independently and check for partial records after rollback. I also make sure cleanup covers every connection that performed writes.
+
+---
+
+## Worked examples
+
+The first exercise uses one connection. The second uses two connections to one temporary file. Opening two ordinary in-memory databases would create separate databases and invalidate that comparison.
+
+**Prerequisites** — Day 5 joins and subqueries; Python exceptions.
+
+**Setup** — Python 3.10+ with built-in `sqlite3`. All records and databases are synthetic. No server, external connection, credentials or packages are needed.
 
 Save each example in its own file. The first example uses memory. Later examples create a temporary file, close their connections before deleting it, and never touch an existing database.
-
-------------------------------------------------------------------------
 
 ## 1. What is a transaction?
 
@@ -39,8 +55,6 @@ A two-connection test after a successful commit verifies **visibility in that se
 
 A synthetic transaction inserts R1. You query R1 in the same connection and find it. Then you roll back. Is the earlier assertion wrong? No: it described the connection's view before rollback. If you asserted “R1 was committed,” that conclusion would be wrong. A good test description names the observer and observation point.
 
-------------------------------------------------------------------------
-
 ## 2. Your first transaction: single connection and explicit boundaries
 
 Save as `01_transaction_basics.py`. The examples set `isolation_level=None` to work with explicit SQL boundaries under sqlite3's default legacy transaction control in Python versions supported here. Keep `BEGIN`, `COMMIT` and `ROLLBACK` visible. In real code inspect the connection's configured transaction mode rather than combining explicit BEGIN with defaults that might already open a transaction.
@@ -48,7 +62,6 @@ Save as `01_transaction_basics.py`. The examples set `isolation_level=None` to w
 ```python
 from contextlib import closing
 import sqlite3
-
 
 with closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
     db.execute("CREATE TABLE refunds (id TEXT PRIMARY KEY, amount INTEGER)")
@@ -91,11 +104,11 @@ after commit: [('R-kept', 700)]
 
 What happens if you rollback after committing R-kept? A later transaction's rollback cannot erase the earlier commit. Without an active transaction, an explicit rollback command can fail. Start a new transaction only for its own work; use a disposable fixture or deliberate scoped cleanup for committed test data.
 
-------------------------------------------------------------------------
-
 ## 3. Add an independent observer
 
-Two independent connections to `:memory:` normally see different databases. To test visibility, point both connections at the same temporary file. This is a sequential test of before/after observations; it does not race threads. Here the reader does not deliberately keep a read transaction open across the writer's commit, so each observation is fresh. Different journal modes, isolation settings and held reader snapshots can affect behavior; define which one you are testing.
+Point both connections at one temporary file. Two ordinary `:memory:` connections would read two different databases.
+
+Run the reads in order, before and after commit. This reader starts a fresh observation each time. A reader holding an older transaction open may behave differently depending on the database and isolation settings.
 
 Save as `02_commit_visibility.py`.
 
@@ -104,7 +117,6 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import sqlite3
-
 
 with TemporaryDirectory() as tmp:
     path = Path(tmp) / "returns.sqlite"
@@ -153,8 +165,6 @@ This is why “the test rolled back, so the API is clean” is unsafe. The test 
 
 If you accidentally use two temporary paths rather than the same path, would an empty reader prove isolation? No. The reader would be looking at a different database, or might not find the table at all. Verify shared database identity and a positive committed control before treating “not visible” as useful evidence.
 
-------------------------------------------------------------------------
-
 ## 4. Force a paired-write failure safely
 
 A statement-level constraint error is not a test oracle for the whole transaction. An earlier INSERT may remain in the writer's open transaction. Ask what the application is supposed to do next, then test the final state. Use an intentionally overlapping synthetic key on a disposable database. Do not reproduce this on an existing system or induce live failures.
@@ -164,7 +174,6 @@ Save as `03_atomic_refund.py`.
 ```python
 from contextlib import closing
 import sqlite3
-
 
 def add_refund_with_ledger(db, refund_id, ledger_id, amount):
     db.execute("BEGIN")
@@ -176,7 +185,6 @@ def add_refund_with_ledger(db, refund_id, ledger_id, amount):
         if db.in_transaction:
             db.execute("ROLLBACK")
         raise
-
 
 with closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
     db.executescript("""
@@ -218,8 +226,6 @@ ledger: [('R1', 700)]
 
 Remove rollback in a scratch copy. Would R2 necessarily disappear immediately when the paired statement fails? No. Under this example the writer can still see its first uncommitted INSERT. Your exact post-failure query exposes that gap. Restore rollback and rerun.
 
-------------------------------------------------------------------------
-
 ## 5. Pick an isolation strategy as a tester
 
 | Test boundary | Useful isolation strategy | What to check explicitly |
@@ -233,95 +239,6 @@ For a product that promises immediate post-success visibility, assert it at the 
 
 If cleanup fails, preserve synthetic identifiers and diagnostic context; report cleanup separately from the original test failure. Do not let a teardown step replace the evidence needed to explain what the product did. Test design and housekeeping are related, but not interchangeable.
 
-------------------------------------------------------------------------
-
-## 6. Practical exercise: a refund and its notification outbox
-
-Write `refund_transaction_practice.py`. Use a disposable file with two connections. A notification must persist exactly when the accepted refund persists. Let a pre-existing outbox key deliberately fail the second write for one synthetic case.
-
-### Starter template
-
-```python
-from contextlib import closing
-from pathlib import Path
-from tempfile import TemporaryDirectory
-import sqlite3
-
-
-def initialize(db):
-    # TODO: create refunds and outbox tables with primary keys.
-    raise NotImplementedError
-
-
-def store_refund(writer, refund_id, outbox_id, amount_minor):
-    # TODO: begin, write refund and outbox, commit or roll back on failure.
-    # Keep the original failure visible to the caller.
-    raise NotImplementedError
-
-
-# TODO: open writer and reader pointing to the same temporary file.
-# TODO: stage a writer-only control and assert the reader cannot see it.
-# TODO: check committed R1 plus paired outbox; fail R2 via the occupied outbox key.
-# TODO: assert exact final state through reader and show separate rollback has no effect.
-```
-
-### Expected behavior
-
-- The writer sees staged work; the independent reader does not before commit.
-- Committed R1 and its outbox entry are visible to the reader.
-- R2 fails on the second statement; no R2 persists and R1 is unchanged.
-- The test fails if your oracle checks only counts and forgets exact identity. Show a deliberate wrong-identity assertion in a scratch copy, then restore it.
-- Two invocations use fresh temporary files and won't alter each other's outcome.
-
-------------------------------------------------------------------------
-
-## 7. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. A writer can query a newly inserted row before committing. What is established?**  
-A. Crash durability  B. Its current view includes the row  C. Every replica sees it  D. API completion
-
-**Q2. Why use the same temporary file for two connections?**  
-A. To check two views of one database  B. To share a Python dictionary  C. To remove transactions  D. To simulate production latency
-
-**Q3. Does rollback on the reader erase the service writer's committed row?**  
-A. Yes  B. Only if the reader is newer  C. No, boundaries are connection-specific  D. Only if IDs match
-
-**Q4. A statement fails after the earlier refund INSERT. What verifies atomicity?**  
-A. Catching any exception  B. Seeing a traceback  C. Counting input rows  D. Checking exact stable state after explicit rollback
-
-**Q5. Which is suitable for parallel tests with service-owned commits?**  
-A. Delete all records  B. Reuse one mutable order  C. Isolated namespaces and scoped cleanup  D. Assume test rollback undoes commits
-
-**Q6. What's justified when an eventually visible result is not observed by the deadline?**  
-A. Call it passed  B. Repeat the write automatically  C. Record incomplete/failed evidence under the contract  D. Assume production lost data
-
-### Answer key
-
-1. **B.** The writer's current view includes its unfinished changes.
-2. **A.** Separate `:memory:` connections ordinarily do not share a database.
-3. **C.** A reader rolling back its own transaction cannot erase the earlier commit.
-4. **D.** Evidence must include what actually remains, not only what raised.
-5. **C.** Isolation and named cleanup prevent accidental cross-test interference.
-6. **C.** Preserve the observed evidence and avoid unsupported conclusions.
-
-### Conceptual interview questions
-
-1. Explain why a repository test can use rollback cleanup while an API test using its own DB connection usually cannot.
-2. A committed refund is absent in a separately observed report. What facts about the observer, transaction mode and consistency promise would you check first?
-3. Describe your tests for paired refund and ledger writes. How do your good and deliberately failed fixtures establish that each assertion is meaningful?
-
-------------------------------------------------------------------------
-
-## 8. Lesson 3 pass criteria
-
-- [ ] Trace a writer and reader before and after commit.
-- [ ] Demonstrate an intentional second-write failure and exact rollback.
-- [ ] Explain which connection owns cleanup and why IDs isolate fixtures.
-- [ ] Distinguish immediate vs. eventually visible contract checks.
-- [ ] Complete the exercise, score **5/6** or better, and answer all three interview prompts.
-
 ## Quick revision sheet
 
 | Concept | Remember |
@@ -333,7 +250,9 @@ A. Call it passed  B. Repeat the write automatically  C. Record incomplete/faile
 | Isolated committed test | Disposable store or namespace with scoped cleanup |
 | Deadline | Observe final state, not repeat the write |
 
-**End of Lesson 3 -- Transactions and Test Isolation.**
-
 References: [SQLite isolation](https://www.sqlite.org/isolation.html) · [Python sqlite3 documentation](https://docs.python.org/3/library/sqlite3.html).
+
+[Open the assignment and quiz](Practice.md#lesson-3)
+
+[Previous](2_SQL_Subqueries_and_Aggregates.md) · [Day 5 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_API_to_Database_Validation.md)
 

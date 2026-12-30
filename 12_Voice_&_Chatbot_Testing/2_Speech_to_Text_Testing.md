@@ -1,45 +1,78 @@
-# Day 12 · Lesson 02 — Speech-to-Text Quality and Critical Slots
+# 2. Speech-to-text accuracy and critical details
 
-**Study block:** 65–85 minutes · **Level:** beginner to intermediate  
+[Previous](1_IVR_and_DTMF_Testing.md) · [Day 12 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Text_to_Speech_and_Audio_Testing.md)
+
+## Two transcripts each contain one wrong word. Do they have the same business impact?
+
+**Speech to text (STT)** converts spoken input to written words. A **slot** is a value the app needs, such as an order number. Compare the four-word reference “please check order 104” with two recognizer outputs. Here each number counts as one word.
+
+| What you observe | How to interpret it |
+|---|---|
+| “Kindly check order 104” | One substitution out of four words. The order ID is correct. |
+| “Please check order 105” | Also one substitution out of four. This time the lookup would target a different order. |
+| The intermediate text says 104 and the final text says 105 | Check that only the committed ID reaches the lookup under this product's rule. |
+
+**Try it yourself**
+
+The final transcript says 104, but the outgoing lookup uses 105. Which component should you investigate first?
+
+**Check your reasoning**
+
+Compare the extracted ID with the transcript and then the request. The recognizer got this number right. The parser or request mapping may have changed it later.
+
+### A sample interview answer
+
+> I measure word error rate alongside exact matches for important values and task completion. I test noise, speaking speed and corrections. Then I compare the transcript, parsed fields and outgoing request to localize errors.
+
+---
+
+## Worked examples
+
+Word error rate is substitutions plus deletions plus insertions, divided by reference words. Both substitutions above give 1/4, or 25%. Apply the same normalization to both texts. For silence, count false transcripts separately.
+
 **Prerequisites:** Python functions and assertions. The example uses synthetic transcripts only; no audio recording or cloud STT account is required.
-
-### Learning objectives
-
-- Explain interim vs final transcripts, endpoint detection, and the difference between text accuracy and task accuracy.
-- Compute word error rate (WER), interpret substitutions/deletions/insertions, and report meaningful denominators.
-- Test critical order ID slots independently and propose a fail-safe rule for uncertainty.
-- Create slices that make recognition regressions visible rather than hiding them in an average.
-
-------------------------------------------------------------------------
 
 ### Open the lab: separate a text error from a task error
 
 Use Python 3.10+ in an empty folder. No example records or processes anyone's actual speech. A recognizer's output is represented by invented text events; therefore you can test metric arithmetic, endpoint interpretation and the confirmation contract, not infer real recognizer accuracy.
 
-Think about dictating a return number to a colleague. If they write “kindly” instead of “please,” there is one text error with no consequence for the lookup. If they swap a single digit at the end, there is also one text error, but the lookup may query the wrong order. Testing only transcription quality would count the same number of word edits for both. Start by identifying the exact user outcome you are protecting, which ID tokens must match, and when the workflow may proceed.
-
 ### Manual baseline: draw a turn timeline
 
-Suppose speech begins at 100 ms, ends at 750 ms, and final text arrives at 1,100 ms. End-of-speech to final transcript is 350 ms. That interval can include endpoint detection, recognition, buffering and event delivery; it isn't the recognizer's isolated processing latency unless measured at its boundary. If the customer corrected their order before final text, confirm the final ID rather than trusting the faster interim one. A missing final event has no latency measurement; report its frequency separately.
-------------------------------------------------------------------------
+Suppose speech begins at 100 ms, ends at 750 ms, and final text arrives at 1,100 ms. End-of-speech to final transcript is 350 ms. That interval can include endpoint detection, recognition, buffering and event delivery; it isn't the recognizer's isolated processing latency unless measured at its boundary.
+
+If the customer corrected their order before final text, confirm the final ID rather than trusting the faster interim one. A missing final event has no latency measurement; report its frequency separately.
 
 ## 1. Understand the STT boundary
 
-An automated speech recognizer (STT/ASR) converts audio to text. Streaming systems may emit provisional text before the user finishes; the final transcript can differ. Endpoint detection decides when an utterance ended. A conversational system should not treat interim text as a confirmed order ID unless its documented design explicitly supports reversible speculation. The fictional returns app waits for the finalized transcript and asks the caller to confirm the ID before using it.
+An automated speech recognizer (STT/ASR) converts audio to text. Streaming systems may emit provisional text before the user finishes; the final transcript can differ. Endpoint detection decides when an utterance ended.
+
+A conversational system should not treat interim text as a confirmed order ID unless its documented design explicitly supports reversible speculation. The fictional returns app waits for the finalized transcript and asks the caller to confirm the ID before using it.
 
 Signals to capture: fixture ID, noise profile, locale, recording or simulation conditions, final transcript, normalized reference, timestamps, extracted slot, confidence when available and dialogue decision. Confidence can be useful but is not proof of correctness or necessarily comparable across models or languages. A precise expected ID from a fixture is the stronger oracle.
 
 ## 2. Define metrics and normalization
 
-**Word error rate** compares a hypothesis against a reference after applying a documented normalization: `WER = (substitutions + deletions + insertions) / reference word count`. Errors come from an optimal alignment, not simply comparing characters at matching indices. WER can exceed 100% when insertion count is large. A silent fixture’s reference has zero words, so measure false transcripts or false route triggers separately. For overall WER across utterances, sum edit counts and divide by total reference words. A simple average of per-utterance WERs gives each utterance equal weight and may answer a different question.
+Use the same text normalization for the reference and the recognizer output. Find the fewest word edits needed to turn one into the other.
 
-**Critical-slot exact match:** check whether normalized recognized order ID equals the fixture’s expected ID. Use a separate denominator for utterances with an expected order ID. In production decide whether missing values are counted as failures, and document the policy; this lab counts them as slot failures. **Task success:** verify whether the correct lookup happened and the correct status was delivered. A transcript can score low WER and still yield the wrong ID. Conversely, adding “please” may hurt WER without impacting the task.
+`WER = (substitutions + deletions + insertions) / reference word count`
 
-Test noise (quiet, background conversation, short dropout), locale and accent groups, speech rates, hyphenation, spelling vs pronunciation, and self-correction. Pick a normalization that does not flatten important differences. `R-421` and `R-412` must remain distinct. Avoid deriving a demographic label from a voice. Label agreed synthetic test variations deliberately and retain only approved recordings.
+For example, adding three extra words to a two-word reference gives 3/2, or 150%. For a silent reference the denominator is zero. Count false transcripts separately.
+
+For overall WER, sum edits across spoken examples and divide by their total reference words. Averaging individual rates gives equal weight to short and long recordings.
+
+**Critical-slot exact match:** check whether normalized recognized order ID equals the fixture’s expected ID. Use a separate denominator for utterances with an expected order ID. In production decide whether missing values are counted as failures, and document the policy; this lab counts them as slot failures.
+
+**Task success:** verify whether the correct lookup happened and the correct status was delivered. A transcript can score low WER and still yield the wrong ID. Conversely, adding “please” may hurt WER without impacting the task.
+
+Test noise (quiet, background conversation, short dropout), locale and accent groups, speech rates, hyphenation, spelling vs pronunciation, and self-correction.
+
+Pick a normalization that does not flatten important differences. `R-421` and `R-412` must remain distinct. Avoid deriving a demographic label from a voice. Label agreed synthetic test variations deliberately and retain only approved recordings.
 
 ## 3. Hands-on: compute WER and exact slots
 
-The simple normalization below lowercases and splits on whitespace. The recognizer outputs are already structured for slot comparison so we can isolate recognition quality from extraction logic. Save and run this file with Python 3.10+.
+The simple normalization below lowercases and splits on whitespace. The recognizer outputs are already structured for slot comparison so we can isolate recognition quality from extraction logic.
+
+Save as `word_errors.py` and run `python word_errors.py`.
 
 ```python
 def word_errors(reference, hypothesis):
@@ -125,7 +158,6 @@ def assess(events, expected_order):
     latency = None if end_ms is None or final_ms is None else final_ms - end_ms
     return latency, reads, violations
 
-
 fixtures = {
     "interim_corrected": [(620, "partial", "R-421"), (750, "end", None),
                          (1100, "final", "R-412"),
@@ -166,18 +198,19 @@ If `new_final_invalidates` confirms R-412 after the second final and then looks 
 
 ### Review score slices before deciding readiness
 
-A quiet slice might have 8 errors over 1,000 reference words and a noisy slice 10 errors over 50. The combined micro-WER is 18/1,050, roughly 1.7%, which conceals the noisy slice's 20%. The unweighted mean of those slice rates is 10.4% and answers a different question; report the two slices as well as the aggregate. Likewise, exact-slot accuracy shouldn't drop missing expected slots from the denominator. Distinguish a valid “no identifier was expected” fixture from a failed recognition event on a case that required an identifier.
-------------------------------------------------------------------------
+A quiet slice might have 8 errors over 1,000 reference words and a noisy slice 10 errors over 50. The combined micro-WER is 18/1,050, roughly 1.7%, which conceals the noisy slice's 20%. The unweighted mean of those slice rates is 10.4% and answers a different question; report the two slices as well as the aggregate.
+
+Likewise, exact-slot accuracy shouldn't drop missing expected slots from the denominator. Distinguish a valid “no identifier was expected” fixture from a failed recognition event on a case that required an identifier.
 
 ## 6. Guided exercises and solutions
 
-1. **Compute one WER.** Reference “check return for order R-421” vs “check return for order R-412.”  
+1. **Compute one WER.** Reference “check return for order R-421” vs “check return for order R-412.”
    **Solution:** one substitution over five words, 20%; exact slot fails.
-2. **A brand name is transcribed differently but lookup succeeds.** What metrics change?  
+2. **A brand name is transcribed differently but lookup succeeds.** What metrics change?
    **Solution:** WER can change; exact order ID and verified task success need not. Pronunciation and glossary checks may still matter if required.
-3. **Interim says R-421, final says R-412.** What should be in the trace?  
+3. **Interim says R-421, final says R-412.** What should be in the trace?
    **Solution:** both events correlated to one turn, no pre-final authoritative slot lookup, final slot confirmation and lookup tied to R-412.
-4. **Noisy reference is silent; engine emits “hello.”** How do you count it?  
+4. **Noisy reference is silent; engine emits “hello.”** How do you count it?
    **Solution:** increment false-transcript or false-trigger measures; no WER denominator.
 
 ## 7. Interview questions and model answers
@@ -186,54 +219,7 @@ A quiet slice might have 8 errors over 1,000 reference words and a noisy slice 1
 - **How would you pick data?** Start with risk-weighted cases, expected phrases, synthetic variations and boundary conditions, including silence. Compare matched fixtures by provider/model and record normalization, sample size and version before comparing scores.
 - **Can a confidence threshold replace ground truth?** No. Calibrate confidence against labels, require additional confirmation for high-impact slots, and measure false acceptance and unnecessary reprompts separately.
 
-------------------------------------------------------------------------
-
-## 8. Practical exercise: assemble an offline recognition scorecard
-
-Start `practice_stt.py` with synthetic text labels and logical timestamps only.
-
-```python
-def score_group(rows):
-    # TODO: compute total edits / total reference words or None.
-    # TODO: separately count correct expected slots and false transcripts on silence.
-    raise NotImplementedError
-
-
-def check_turn(events, expected_id):
-    # TODO: reject premature/stale lookup and report final latency or None.
-    # TODO: require explicit terminal outcome for cases that should complete.
-    raise NotImplementedError
-```
-
-**Acceptance:** Use 16 fixtures covering quiet and noise, two locale or pronunciation groups, slow and fast inputs and at least two silent cases. Include end-of-speech just before a correction, interim/final disagreement, and one missing final event. Show WER, exact-slot results, false activations and denominators. Return an unmeasured value for an empty denominator or missing timing. Explain one mismatch that a high overall accuracy hides. **Rubric:** metrics 30, fixture design 25, slot/state oracle 30, interpretation 15. **Pass:** 80+ and no premature or wrong lookup classified as passing.
-
-## 9. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. One substitution in a five-word reference yields:** A. 20% WER. B. 5%. C. 0%. D. 100%.  
-**Q2. What measures wrong digits that barely affect WER?** A. Total latency. B. Exact critical-slot match. C. Silence duration. D. Sample size alone.  
-**Q3. How do you score silent references?** A. WER always zero. B. WER always 100%. C. Separate false-transcript/activation outcomes. D. Delete them.  
-**Q4. Which event provides the candidate used here?** A. First partial. B. Setup time. C. Any old turn result. D. Final transcript, then confirmation.  
-**Q5. Ten tiny noisy samples are masked by a large quiet slice. What helps?** A. Report each slice with counts. B. Drop noise. C. Round the global score. D. Trust one example.  
-**Q6. A final event never arrives. What is final latency?** A. Zero. B. Unknown for that turn; record the outcome. C. The mean. D. Its first partial time.
-
-### Answer key
-
-1. **A.** An edit over five reference words is one fifth.
-2. **B.** The slot focuses on a business-critical value, not arbitrary word counts.
-3. **C.** Silence has no WER denominator but has important expected behavior.
-4. **D.** A partial hypothesis is not an authoritative identifier.
-5. **A.** Slices reveal which users and conditions regress.
-6. **B.** Keep missing or timed-out output distinct from a measured latency.
-
-### Conceptual interview questions
-
-1. WER improves but wrong-order lookups increase. How do you localize the defect?
-2. How would you set up a paired recognizer benchmark without reusing private speech or confounding locale and noise?
-3. Where would you add timestamps to distinguish endpoint detection from downstream dialogue delay?
-
-## Quick revision sheet and pass checklist
+## Quick revision sheet
 
 | Concept | Remember |
 |---|---|
@@ -244,10 +230,6 @@ def check_turn(events, expected_id):
 | Timing | End of utterance to final, not absolute wall clock |
 | Slices | Noise, locale and input type need denominators |
 
-- [ ] Run both offline labs and explain one low-WER critical failure.
-- [ ] Submit your scorer and traces with a negative and positive confirmation control.
-- [ ] Score **5/6** or higher and explain the open questions.
+[Open the assignment and quiz](Practice.md#lesson-2) · [Google Cloud guide to measuring speech recognition accuracy](https://docs.cloud.google.com/speech-to-text/docs/v1/speech-accuracy)
 
-Primary reference: [Google Cloud: speech-recognition accuracy](https://docs.cloud.google.com/speech-to-text/docs/v1/speech-accuracy).
-
-**End of Lesson 2 -- Speech-to-Text.**
+[Previous](1_IVR_and_DTMF_Testing.md) · [Day 12 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Text_to_Speech_and_Audio_Testing.md)

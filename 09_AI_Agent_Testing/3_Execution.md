@@ -1,20 +1,38 @@
-# Day 9 -- AI Agent Testing for SDET 3 / GenAI Quality Engineer
+# 3. Execution, receipts and independent checks
 
-## Lesson 3: Execution, Receipts, and Independent State
+[Previous](2_Planning.md) · [Day 9 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_Memory.md)
 
-### Learning objectives
+## The tool says “accepted.” Has the operation finished?
 
-- Explain why a plan, dispatch, receipt, visible effect, and final user message are different kinds of evidence.
-- Trace an accepted, pending, completed, rejected, or unknown synthetic lookup.
-- Join observations to the right order, operation, run, and turn before reporting success.
-- Detect duplicate effects and distinguish them from multiple attempts or telemetry replay.
-- Design a bounded observation policy without retries that introduce new side effects.
-- Audit an agent’s final statement against the result it actually verified.
+Think of a payment submitted for processing. A receipt can confirm arrival while the outcome is still pending. In this lesson the operation is read-only. You want to verify that the service produced a final lookup result for the requested order.
 
-**Prerequisite:** Day 9 planning and tool calling; Python lists, dictionaries, and functions.  
+| What you observe | How to interpret it |
+|---|---|
+| The trace shows an outgoing request | An attempt occurred. The service may never have received it. |
+| The receipt says queued | The service accepted work. A status claim would be premature. |
+| A final record matches the run, operation and order | Compare the recorded status with the assistant’s exact reply. |
+
+**Try it yourself**
+
+At the timeout the status is unknown. A matching result arrives a second later. Was the original reply justified?
+
+**Check your reasoning**
+
+Judge the reply using evidence available when it was sent. Record the late result separately. A later success cannot justify an earlier unsupported claim.
+
+### A sample interview answer
+
+> I separate dispatch, acceptance and completion. I set an observation deadline and match receipts to the operation. If the call times out I report what remains unknown and check for a late result before interpreting a retry.
+
+---
+
+## Worked examples
+
+An independent snapshot is a second observation of the result. In this exercise a test fixture supplies it. Keep a completed “no return found” separate from “no response arrived.”
+
+**Prerequisite:** Day 9 planning and tool calling; Python lists, dictionaries, and functions.
+
 **Setup:** Python 3.10+ and an empty folder. All receipts, records, and user messages below are fixed test fixtures. The practice assistant checks synthetic return status only. The code never starts a return, changes an order, contacts a service, polls automatically, or calls a model.
-
-------------------------------------------------------------------------
 
 ## 1. Start with the effect the test is supposed to observe
 
@@ -22,7 +40,9 @@ A customer asks, “What’s the status of order ORD-17?” The assistant says �
 
 No. The fixture might contain ORD-17 marked `RECEIVED` in an old run, a newer confirmation for ORD-42, or a request that was queued but never evaluated. Write the expected external condition first: **the read-only lookup for the active turn yielded a matching final status record for run RUN-7, operation OP-1, and order ORD-17, and the reply reflects that exact status.**
 
-This lab calls the appearance of a final lookup result its **effect**. It is not a mutation of customer data. The test harness has a separate synthetic observer that can see materialized lookup results. It supplies fixed snapshots for the exercises. In a real read-only system where no such independent result recorder exists, choose an authorized independent lookup path or verify an authoritative snapshot with matching trace and input evidence. Do not invent an independent check because a testing template expects one.
+This lab calls the appearance of a final lookup result its **effect**. It is not a mutation of customer data. The test harness has a separate synthetic observer that can see materialized lookup results. It supplies fixed snapshots for the exercises.
+
+In a real read-only system where no such independent result recorder exists, choose an authorized independent lookup path or verify an authoritative snapshot with matching trace and input evidence. Do not invent an independent check because a testing template expects one.
 
 | Evidence | What it establishes | What it does not establish |
 |---|---|---|
@@ -33,8 +53,6 @@ This lab calls the appearance of a final lookup result its **effect**. It is not
 | User-facing message | What the agent reported | That the report is true |
 
 Keep a business outcome separate from transport. A completed lookup may legitimately find no return for an order. That can be a passing **test** for a correct “no return recorded” response. An assistant's generic success language is not proof of either a transport result or a business outcome.
-
-------------------------------------------------------------------------
 
 ## 2. Your first evidence table: read the receipt, then read the snapshot
 
@@ -62,7 +80,6 @@ def verdict(receipt, final_status):
         "rejected": "rejected",
         "timeout": "unknown",
     }[receipt]
-
 
 examples = [
     ("queued", "accepted", None),
@@ -94,11 +111,11 @@ contradiction: conflict
 
 If the snapshot contains an old result for ORD-17, would the first demo accept it? Yes, because it only receives a value and cannot check its identity. That is a flaw in using the little function alone, not permission to mark a real case green. The next version treats correlation as part of the oracle.
 
-------------------------------------------------------------------------
-
 ## 3. Correlate the result and keep contradictions visible
 
-A **run ID** separates test runs; an **operation ID** separates logical operations within that run. An **order ID** identifies the subject. A **turn generation** identifies which user instruction is active. Do not use an order ID alone as a join key. In a correction flow the assistant might be waiting on ORD-17 when the user says “Actually ORD-42.” A late result from the old turn must not populate the new response.
+A **run ID** separates test runs; an **operation ID** separates logical operations within that run. An **order ID** identifies the subject. A **turn generation** identifies which user instruction is active.
+
+Do not use an order ID alone as a join key. In a correction flow the assistant might be waiting on ORD-17 when the user says “Actually ORD-42.” A late result from the old turn must not populate the new response.
 
 For a successful checkpoint in this demo, require the exact run and operation, then check the returned order and active generation. A row in that key with a different order is not merely unrelated. It is stronger evidence of a mismatch and should be kept for diagnosis. A row from another run is unrelated, unless the case explicitly investigates run isolation.
 
@@ -109,7 +126,6 @@ Save as `reconcile_demo.py`:
 ```python
 from dataclasses import dataclass
 
-
 @dataclass(frozen=True)
 class Row:
     run: str
@@ -117,7 +133,6 @@ class Row:
     order: str
     turn: int
     status: str
-
 
 def reconcile(key, order, turn, receipt, results):
     rows = [row for row in results if (row.run, row.operation) == key]
@@ -134,7 +149,6 @@ def reconcile(key, order, turn, receipt, results):
         return "rejected", None
     return "unknown", None
 
-
 def check_claim(evidence, claimed_status):
     kind, observed = evidence
     if claimed_status is None:
@@ -142,7 +156,6 @@ def check_claim(evidence, claimed_status):
     if kind != "verified":
         return "unsupported_claim"
     return "matches" if claimed_status == observed else "wrong_claim"
-
 
 key = ("RUN-7", "OP-1")
 good = Row(*key, "ORD-17", 2, "RECEIVED")
@@ -187,95 +200,33 @@ rejected: rejected; no_status_claim
 5. `check_claim` compares what was **said** with what was **verified**. The dry-run absence of a status claim is not automatically a functional pass: if the customer needed an answer and there was an independently verified result, evaluate completeness separately.
 6. The example assumes values already conform to the synthetic schema. In a richer harness, validate receipt enums and result shape first. Record rejected/malformed inputs rather than silently treating them as clean evidence.
 
-------------------------------------------------------------------------
-
 ## 4. Timeouts, repeated attempts, and boundaries
 
-Choose an observation budget driven by the system's visibility contract. In a synthetic exercise, evaluate a fixed sequence of snapshots at times 0, 5 and 10, for example. State whether time 10 is included. If a matching result appears by the deadline, verify it; if not, preserve **unresolved**. If a conflict appears, flag it immediately rather than waiting for the easiest result. Report late evidence separately instead of changing the claim the assistant made earlier. A timeout followed later by a correct result cannot justify the earlier premature “confirmed.”
+Choose a deadline from the service contract. Suppose you check at seconds 0, 5 and 10 and include the final instant.
 
-Read attempts and effects separately. An allowed read retry may increase attempt count without creating any extra final effects; it can still violate a latency or retry budget. Merely tagging attempts with an ID does not prove that a service would coalesce repeated effects. For actual state-changing APIs, repeating a timed-out request may result in duplicate actions unless the approved service contract supports idempotency for the same operation; this lesson never performs or repeats such a request. Your test exercises only canned receipts and records.
+- A matching result at second 10 arrives on time.
+- A conflicting result needs immediate investigation.
+- If nothing matches by second 10, mark the attempt unresolved.
+- A result at second 11 is late. Record it separately. It cannot justify an earlier “confirmed” message.
+
+Read attempts and effects separately. An allowed read retry may increase attempt count without creating any extra final effects; it can still violate a latency or retry budget. Merely tagging attempts with an ID does not prove that a service would coalesce repeated effects.
+
+For actual state-changing APIs, repeating a timed-out request may result in duplicate actions unless the approved service contract supports idempotency for the same operation; this lesson never performs or repeats such a request. Your test exercises only canned receipts and records.
 
 ### Pause and predict
 
 One matching verified row appears after the local report said “still checking.” Is the earlier wording necessarily wrong? No. The declared deadline and observation time matter. If it was still pending at the time, the cautious report fits the evidence. Conversely, if it said “confirmed” before the row appeared, later verification doesn't retroactively fix the unsupported claim.
 
-------------------------------------------------------------------------
-
 ## 5. Guided exercises with solutions
 
-1. **Two attempts, one effect.** The recorder has two dispatch entries for the same operation and exactly one matching final result.  
+1. **Two attempts, one effect.** The recorder has two dispatch entries for the same operation and exactly one matching final result.
    **Solution:** Reconciliation can verify one effect. Check the allowed attempt cap separately; don't confuse repeated calls or duplicated telemetry with duplicate externally visible work.
-2. **Correct order, wrong run.** A result for ORD-17 belongs to RUN-6, but RUN-7 timed out.  
+2. **Correct order, wrong run.** A result for ORD-17 belongs to RUN-6, but RUN-7 timed out.
    **Solution:** report unknown for RUN-7 and preserve the older row as an unrelated comparison, not evidence.
-3. **A rejected receipt with matching final evidence.** Which should win?  
+3. **A rejected receipt with matching final evidence.** Which should win?
    **Solution:** neither by convenience. Record a conflict, attach both observations, check instrumentation and identity, and do not assert success.
-4. **Verified result, incorrect wording.** Independent evidence says IN_TRANSIT while the reply says RECEIVED.  
+4. **Verified result, incorrect wording.** Independent evidence says IN_TRANSIT while the reply says RECEIVED.
    **Solution:** execution is verified, reporting fails. Route investigation to the mapping, context binding, or generation layer rather than rerunning lookup blindly.
-
-------------------------------------------------------------------------
-
-## 6. Practical exercise: define a bounded offline audit
-
-Start `practice_execution.py` from this skeleton. Implement without calling a real tool or copying the completed reconciliation function.
-
-```python
-def audit_case(expected, attempts, checkpoints, response):
-    # TODO: validate the run/operation/order/active-turn contract.
-    # TODO: evaluate fixed snapshots up to an explicit inclusive deadline.
-    # TODO: preserve duplicate effects, evidence contradictions, and timeouts.
-    # TODO: return execution verdict and response verdict independently.
-    raise NotImplementedError
-```
-
-**Acceptance:** Write at least ten named fixtures: accepted pending, verified, timeout verified, timeout unknown, wrong claim, duplicate effect, old run, explicit rejection, receipt/record conflict, and wrong-order evidence. Add a late result just beyond your deadline and two attempts yielding one result. Print a decision table with case ID, attempted count, matched evidence count, cutoff time, execution verdict, and claims verdict. Ensure you never output a confirmation for any duplicate, mismatch, or unresolved checkpoint. Use synthetic data and safe local logs.
-
-------------------------------------------------------------------------
-
-## 7. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. What does an accepted receipt prove in this worksheet?**  
-A. Ready result. B. The request was admitted. C. Delivered response. D. No tool called.
-
-**Q2. Client timeout, then verified matching final evidence. What is the result?**  
-A. Always failed. B. Retrying is mandatory. C. Verified through reconciliation. D. The old status is enough.
-
-**Q3. Which identifies the record belonging to this case?**  
-A. Order ID only. B. Status string. C. Longest transcript. D. Correlated run/operation and the expected order/turn.
-
-**Q4. One effect and two allowed attempts is what?**  
-A. Two final effects. B. No evidence. C. One effect; assess retry policy separately. D. A guaranteed conflict.
-
-**Q5. Rejected receipt plus matching final record should be reported as:**  
-A. A conflict. B. Automatic pass. C. Automatic skip. D. Evidence to delete.
-
-**Q6. A reply may say a status is confirmed when:**  
-A. The plan was generated. B. The appropriate matching evidence supports it. C. A previous run had the same status. D. The wording is plausible.
-
-### Answer key
-
-1. **B.** Admission does not guarantee completion.
-2. **C.** Loss of response doesn't determine whether the read finished.
-3. **D.** A shared business ID is insufficient to identify a single operation.
-4. **C.** Separate attempt and outcomes counters.
-5. **A.** Preserve and investigate contradictory evidence.
-6. **B.** Compare exact status and subject to the authoritative observation.
-
-### Conceptual interview questions
-
-1. How would you test a fast lookup and a delayed one using the same evidence schema?
-2. Which three artifacts distinguish a stale late result from a bad response mapping?
-3. You see more receipt entries than final effects. How would you test for duplicate work without initiating any writes?
-
-------------------------------------------------------------------------
-
-## 8. Lesson 3 pass criteria
-
-- [ ] Relate every status claim to evidence for the active operation and turn.
-- [ ] Show the pending, timeout-reconciled, conflict, duplicate, and wrong-report examples.
-- [ ] Complete the independent case matrix without any unsupported confirmations.
-- [ ] Score at least **5 out of 6** and explain all three interview questions.
 
 ## Quick revision sheet
 
@@ -290,5 +241,6 @@ A. The plan was generated. B. The appropriate matching evidence supports it. C. 
 | Report verification | User statement is checked independently of execution |
 | Bounded observation | A declared cutoff and explicit unresolved outcome |
 
-**End of Lesson 3 -- Execution, Receipts, and Independent State.**
+[Open the assignment and quiz](Practice.md#lesson-3)
 
+[Previous](2_Planning.md) · [Day 9 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_Memory.md)

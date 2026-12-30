@@ -1,22 +1,40 @@
-# Day 1 -- Python for SDET 3 / GenAI Quality Engineer
+# 5. Choosing Python collections
 
-## Lesson 5: Python Collections
+[Previous](4_Python_Exception_Handling_for_SDET.md) · [Day 1 guide](README.md) · [Practice](Practice.md#lesson-5) · [Next](6_Python_Coding_for_SDET_Revised.md)
 
-### Learning objectives
+## A report has three rows for three planned tests. How could coverage still be incomplete?
 
-By the end of this lesson, you should be able to:
+Choose a collection by the question you need to answer. Suppose the plan contains login, checkout and refund. The result rows are login, checkout and checkout. Start with the raw rows so you can investigate both missing and repeated executions.
 
-- Choose a list, tuple, set, or dictionary based on what a test needs to prove.
-- Keep the difference between **order**, **membership**, and **count** clear.
-- Explain when a shallow copy shares nested data and why that matters in a test.
-- Read required and optional dictionary fields without confusing missing values with zero or null.
-- Use `Counter` and `defaultdict` to audit test runs and organize failures.
-- Build a small report audit that finds missing, unexpected, and duplicated cases without changing the input.
+| What you observe | How to interpret it |
+|---|---|
+| A list stores all three rows in order | You can reconstruct what happened first and see both checkout entries. |
+| A set of planned IDs minus a set of observed IDs | The difference contains refund. Sets track membership and discard repeats. |
+| A Counter of observed IDs | Checkout has count 2. You can now explain why the row count looked correct. |
 
-**Prerequisite:** Python loops, functions, and exception handling from earlier Day 1 lessons.  
-**Setup:** Python 3.10+. Everything runs locally with the standard library and synthetic test data. Save each example in its own file using the name shown, then run that file. Keep the expected output outside your Python file.
+**Try it yourself**
 
-------------------------------------------------------------------------
+What goes wrong if you immediately store one status per case ID in a dictionary?
+
+**Check your reasoning**
+
+A second entry for checkout replaces the first. If the first failed and the second passed, you would lose the failure. Group events per ID or keep an attempt number as part of the key.
+
+### A sample interview answer
+
+> I use a list for an ordered history, a set for membership, a dictionary for lookup and Counter for frequency. For a run report I check missing and duplicate IDs separately and keep the original attempts for diagnosis.
+
+---
+
+[Extra practice with the original lesson](5_Python_Collections_for_SDET.md)
+
+## Worked examples
+
+Write the planned and observed IDs on two lines. Predict both the set difference and the counts. In the later exercises, distinguish a missing field from a legitimate value of zero.
+
+**Prerequisites** — Python loops, functions, and exception handling from earlier Day 1 lessons.
+
+**Setup** — Python 3.10+. Everything runs locally with the standard library and synthetic test data. Save each example in its own file using the name shown, then run that file. Keep the expected output outside your Python file.
 
 ## 1. The problem: three planned tests, three reported rows
 
@@ -46,8 +64,6 @@ Was refund reported? False
 - The same total hid both a missing test and an extra report of another test.
 
 Keep three questions separate as you work through this lesson: **In what order did it happen? Which values appeared? How many times did each appear?** If you choose a collection that forgets the answer you need, a bad report can look good.
-
-------------------------------------------------------------------------
 
 ## 2. Lists and tuples: keep sequence when sequence matters
 
@@ -108,7 +124,9 @@ Same row? True
 Original status: pass
 ```
 
-`copy()` builds a new outer list but still refers to the original row dictionary. Updating that row changes the same object both lists can see. This is a **shallow copy**. If two tests need independent records, build fresh rows with a factory. For this flat row, `[dict(row) for row in original]` also works. If a row itself contains mutable lists or dictionaries, that expression still shares those inner objects. Prefer explicit fresh construction or use `copy.deepcopy` when you need an independent snapshot of nested test data.
+`copy()` makes a new list. Both lists still point to the same dictionaries. That is why changing the first row changes what both tests see.
+
+For flat dictionaries, try `[dict(row) for row in original]`. If a row contains a list, that inner list is still shared. Create fresh nested data with a factory, or use `copy.deepcopy` when you need an independent copy.
 
 ### 2.3 Tuples: a fixed bundle
 
@@ -139,8 +157,6 @@ One-item tuple: ('chrome',)
 `strategy, value = locator` unpacks two positions into two names. The tuple `("checkout", "firefox")` serves as one dictionary key, so Firefox's result doesn't overwrite Chrome's. The comma makes `("chrome",)` a tuple. `("chrome")` is just a string.
 
 A key or set member needs to be **hashable**. Strings and integers work. A tuple works as a key only when every element is hashable. For example, `("checkout", ["chrome"])` is not a valid key because it contains a list. A tuple prevents replacing its elements; it doesn't freeze a list stored inside it.
-
-------------------------------------------------------------------------
 
 ## 3. Sets and dictionaries: membership and lookup
 
@@ -229,8 +245,6 @@ Indexed statuses: {'checkout': 'pass'}
 
 The second pair assigns a new value under the same key and hides the original failure in the index. Keep the raw records, then check uniqueness or group rows before building a single-value index. Hash-based membership for string IDs is generally fast on average, but speed is not a reason to discard evidence your test needs.
 
-------------------------------------------------------------------------
-
 ## 4. Counter and defaultdict: keep the evidence you need
 
 ### 4.1 Counter: how many times?
@@ -299,130 +313,6 @@ The factory is `list`, not `list()`. When the loop first indexes `by_status["fai
 
 The opening incident now has three views. Sets show **refund is missing**; a counter shows **checkout was recorded twice**; grouped rows reveal whether one checkout attempt failed. None of those proves an execution really happened. For that, compare to independent evidence such as a test-run manifest and trusted results tied to the same run and case IDs.
 
-------------------------------------------------------------------------
-
-## 5. Practical exercise: Audit a mini QA report
-
-Write your implementation in `audit_runs_practice.py`. Assume unique planned string IDs and a list of dictionaries with valid string `case_id` and `status` fields. Treat only `"pass"` as passing. A retry is not automatically a failure or a success; report the duplicate and don't overwrite its earlier result. Do not mutate any input.
-
-### Starter template
-
-```python
-from collections import Counter, defaultdict
-
-
-def audit_runs(expected_ids, rows):
-    # TODO: count all reported IDs, including repeated rows.
-    # TODO: find missing and unexpected IDs; sort these two lists.
-    # TODO: keep a mapping of IDs with more than one reported row.
-    # TODO: group non-pass IDs by status, in row order within each group.
-    # TODO: return a plain dict with the four documented keys.
-    raise NotImplementedError
-
-
-expected = ["login", "checkout", "refund"]
-rows = [
-    {"case_id": "login", "status": "pass"},
-    {"case_id": "checkout", "status": "fail"},
-    {"case_id": "checkout", "status": "pass"},
-    {"case_id": "search", "status": "blocked"},
-]
-# TODO: compare the returned dictionary to the expected behavior below.
-```
-
-### Expected behavior
-
-```text
-missing = ['refund']
-unexpected = ['search']
-duplicates = {'checkout': 2}
-nonpasses_by_status = {'fail': ['checkout'], 'blocked': ['search']}
-```
-
-Also test both inputs empty, one planned ID with no rows, and a clean set of passing results in a different report order. Empty findings must still have all four keys. Add a pair of failed IDs in reverse alphabetical order and confirm they stay in **row order** within their status group. Compare the input to an independent copy after your function runs. Try this before looking back at the smaller examples.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-Choose an answer and explain your reasoning before checking the key.
-
-### Multiple-choice questions
-
-**Q1. Which collection best verifies the order of browser steps, including repeats?**
-
-A. A list  
-B. A set  
-C. A count of all steps  
-D. A mapping from step name to one result
-
-**Q2. Which value can be a dictionary key?**
-
-A. `["checkout", "chrome"]`  
-B. `("checkout", ["chrome"])`  
-C. `("checkout", "chrome")`  
-D. `{"checkout", "chrome"}`
-
-**Q3. What does `"duration_ms" in {"duration_ms": 0}` return?**
-
-A. `False`, because zero is falsy  
-B. `True`, because the key exists  
-C. `None`  
-D. It raises `KeyError`
-
-**Q4. What does a set of report IDs lose?**
-
-A. Every test ID  
-B. Only IDs beginning with the same letter  
-C. Duplicate counts and the original sequence  
-D. Nothing important for ordered audit records
-
-**Q5. A plan expects checkout once and the report shows it three times. What is the extra-occurrence count?**
-
-A. Zero  
-B. One  
-C. Two  
-D. Three
-
-**Q6. Which expression creates a missing group in `groups = defaultdict(list)`?**
-
-A. `"blocked" in groups`  
-B. `groups.get("blocked")`  
-C. `groups["blocked"]`  
-D. `len(groups)`
-
-### Answer key
-
-1. **A.** A list retains both step order and repetitions.
-2. **C.** A tuple can be a key when all of its elements are hashable.
-3. **B.** Membership tests keys, not the truthiness of their values.
-4. **C.** A set is for distinct membership, not run sequence or counts.
-5. **C.** Three observed minus one expected is two extra occurrences.
-6. **C.** Indexing invokes the factory on a missing key; `get` and membership do not.
-
-### Conceptual interview questions
-
-Answer in your own words:
-
-1. The number of report rows equals the number of planned cases. Show how to check coverage, duplicates, and non-passing results separately. What still requires independent evidence?
-2. Why did a new outer list fail to isolate updated test data? How could a test-data factory make two nested records independent?
-3. An API response may omit `duration_ms`, include it as null, or return zero. How would you distinguish the three? When is indexing the right choice for a required field?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 5 pass criteria
-
-- [ ] Explain when order, membership, and count answer different questions.
-- [ ] Predict a list mutation and explain shallow copying.
-- [ ] Choose a tuple key and distinguish a missing dictionary field from zero.
-- [ ] Complete the report audit with the provided, empty, clean, and ordering cases.
-- [ ] Score at least **5 out of 6** in the MCQ assessment.
-- [ ] Answer the three interview questions clearly.
-
-**Submit:** The completed Python file, your case outputs or passing assertions, and your three interview answers. Review those before starting Lesson 6: Python Coding for SDET.
-
-------------------------------------------------------------------------
-
 ## Quick revision sheet
 
 | Collection or operation | Remember |
@@ -436,7 +326,9 @@ Answer in your own words:
 | `defaultdict(list)` | Creates independent groups on missing-key indexing |
 | `list.copy()` | New outer list, shared nested objects |
 
-**End of Lesson 5 -- Python Collections for SDET.**
-
 References: [Python data structures](https://docs.python.org/3/tutorial/datastructures.html), [collections](https://docs.python.org/3/library/collections.html), and [copying objects](https://docs.python.org/3/library/copy.html).
+
+[Open the assignment and quiz](Practice.md#lesson-5)
+
+[Previous](4_Python_Exception_Handling_for_SDET.md) · [Day 1 guide](README.md) · [Practice](Practice.md#lesson-5) · [Next](6_Python_Coding_for_SDET_Revised.md)
 

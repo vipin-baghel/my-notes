@@ -1,19 +1,60 @@
-# Day 1 -- Python for SDET 3 / GenAI Quality Engineer
+# 1. Object-oriented programming in Python
 
-## Lesson 1: Object-Oriented Programming (OOP)
+[Day 1 guide](README.md) · [Practice](Practice.md#lesson-1) · [Next](2_Python_Functions_Closures_Decorators_for_SDET.md)
 
-### Learning objectives
+## Why create two page objects if the website is the same?
 
-By the end of this lesson, you should be able to:
+An **object** combines data with operations that use it. Think of two runs of the same test, one in Chrome and one in Firefox. The **class** defines how a run works. Each instance stores which browser belongs to that run.
 
--   Explain classes, objects, attributes, and methods.
--   Understand `self` and `__init__`.
--   Apply the four pillars of OOP: encapsulation, inheritance,
-    polymorphism, and abstraction.
--   Distinguish instance methods, class methods, and static methods.
--   Apply OOP concepts to a Python test automation framework.
+| What you observe | How to interpret it |
+|---|---|
+| `chrome = Run("Chrome")` | Python creates an instance and calls its initializer. `self.browser` stores Chrome on this particular instance. |
+| `firefox = Run("Firefox")` | The same code initializes another object with its own browser. |
+| `chrome.start()` | Python passes the Chrome object to the method as `self`. The Firefox instance stays unchanged. |
 
-------------------------------------------------------------------------
+**Try it yourself**
+
+What happens if you set `chrome.browser = "Edge"` before calling `firefox.start()`?
+
+**Check your reasoning**
+
+Firefox still starts in this example. The two objects have separate instance attributes. A shared mutable class attribute, such as one list of results, would need special care.
+
+### A sample interview answer
+
+> I use classes when data and behavior belong together. A page object holds the browser reference and exposes actions such as checking an order. The test supplies the expected outcome. This lets me reuse the page interaction without hiding the business assertion.
+
+---
+
+## Try two objects in one script
+
+Save as `runs.py` and run `python runs.py`. This prints browser names without opening browsers.
+
+```python
+class Run:
+    def __init__(self, browser):
+        self.browser = browser
+
+    def start(self):
+        return self.browser
+
+chrome = Run("Chrome")
+firefox = Run("Firefox")
+assert chrome.start() == "Chrome"
+chrome.browser = "Edge"
+assert firefox.start() == "Firefox"
+print(chrome.start(), firefox.start())
+```
+
+Expected output
+
+```text
+Edge Firefox
+```
+
+## Worked examples
+
+Read the short example below first. A method is a function defined on a class. Each time you see self, substitute the name of the object that called it.
 
 ## 1. What is OOP?
 
@@ -32,20 +73,17 @@ Core terms:
 A Selenium framework may contain a `LoginPage` class. It can store
 page-related data and provide methods such as `login()`.
 
-``` python
+```python
 class LoginPage:
 
-    def __init__(self, username, password):
+    def __init__(self, username):
         self.username = username
-        self.password = password
 
     def login(self):
         print("Username:", self.username)
-        print("Password:", self.password)
         print("Login button clicked")
 
-
-login1 = LoginPage("admin", "admin123")
+login1 = LoginPage("demo_user")
 login1.login()
 ```
 
@@ -54,11 +92,9 @@ login1.login()
 > In production frameworks, avoid printing or logging real passwords.
 > Use secure configuration or a secrets manager.
 
-------------------------------------------------------------------------
-
 ## 2. Classes, objects, `self`, and `__init__`
 
-``` python
+```python
 class Employee:
 
     def __init__(self, name, role):
@@ -67,7 +103,6 @@ class Employee:
 
     def show_details(self):
         print(self.name, self.role)
-
 
 emp1 = Employee("Vipin", "SDET")
 emp2 = Employee("Rahul", "QA")
@@ -78,7 +113,7 @@ emp2.show_details()
 
 Output:
 
-``` text
+```text
 Vipin SDET
 Rahul QA
 ```
@@ -90,13 +125,13 @@ parameter of an instance method; it is not a reserved Python keyword.
 
 When this is called:
 
-``` python
+```python
 emp1.show_details()
 ```
 
 Python effectively passes `emp1` as the first argument:
 
-``` python
+```python
 Employee.show_details(emp1)
 ```
 
@@ -112,8 +147,6 @@ Remember:
 -   `__init__` initializes an object; it is not technically the method
     that creates the object.
 
-------------------------------------------------------------------------
-
 ## 3. The four pillars of OOP
 
 ### 3.1 Encapsulation
@@ -121,26 +154,25 @@ Remember:
 Encapsulation groups data and methods together and provides controlled
 access to an object's internal state.
 
-``` python
+```python
 class LoginPage:
 
-    def __init__(self, username, password):
+    def __init__(self, username, attempt):
         self.username = username
-        self.__password = password
+        self.__attempt = attempt
 
-    def get_password(self):
-        return self.__password
+    def get_attempt(self):
+        return self.__attempt
 
-
-login = LoginPage("admin", "secret123")
+login = LoginPage("demo_user", 1)
 
 print(login.username)
-print(login.get_password())
+print(login.get_attempt())
 ```
 
 -   `username` is public.
--   `__password` uses name mangling.
--   `get_password()` provides access through a method.
+-   `__attempt` uses name mangling.
+-   `get_attempt()` provides access through a method.
 
 **Python nuance:** Double-underscore name mangling helps avoid
 accidental access and naming conflicts. It does not provide strict
@@ -159,7 +191,7 @@ logs in real automation code.
 Inheritance allows a child class to reuse and extend functionality from
 a parent class.
 
-``` python
+```python
 class BasePage:
 
     def __init__(self, driver):
@@ -168,12 +200,10 @@ class BasePage:
     def open_url(self, url):
         self.driver.get(url)
 
-
 class LoginPage(BasePage):
 
     def login(self, username, password):
         print("Logging in:", username)
-
 
 class DashboardPage(BasePage):
 
@@ -193,24 +223,21 @@ base class so that page classes can reuse it.
 Polymorphism allows different objects to respond to the same method or
 interface in different ways.
 
-``` python
+```python
 class APIValidator:
 
     def validate(self):
         print("Validating API response")
-
 
 class UIValidator:
 
     def validate(self):
         print("Validating UI elements")
 
-
 class AIValidator:
 
     def validate(self):
         print("Validating AI output")
-
 
 validators = [
     APIValidator(),
@@ -224,7 +251,7 @@ for validator in validators:
 
 Output:
 
-``` text
+```text
 Validating API response
 Validating UI elements
 Validating AI output
@@ -241,9 +268,8 @@ behavior.
 Abstraction exposes essential behavior while hiding implementation
 details. Python supports abstract base classes through the `abc` module.
 
-``` python
+```python
 from abc import ABC, abstractmethod
-
 
 class BaseValidator(ABC):
 
@@ -251,12 +277,10 @@ class BaseValidator(ABC):
     def validate(self, response):
         pass
 
-
 class APIValidator(BaseValidator):
 
     def validate(self, response):
         return response.status_code == 200
-
 
 class AIValidator(BaseValidator):
 
@@ -271,11 +295,9 @@ class AIValidator(BaseValidator):
 **SDET application:** Define a common contract for different validator
 types while allowing each validator to implement its own logic.
 
-------------------------------------------------------------------------
-
 ## 4. Instance methods, class methods, and static methods
 
-``` python
+```python
 class TestConfig:
 
     framework_name = "PyTest Framework"
@@ -297,7 +319,6 @@ class TestConfig:
     def validate_url(url):
         return url.startswith("https://")
 
-
 config = TestConfig("Chrome")
 
 print(config.get_browser())
@@ -305,20 +326,11 @@ print(TestConfig.get_framework_name())
 print(TestConfig.validate_url("https://example.com"))
 ```
 
-  -----------------------------------------------------------------------
-  Method type             First argument          Typical purpose
-  ----------------------- ----------------------- -----------------------
-  Instance method         `self`                  Uses or changes
-                                                  object-specific data
-
-  Class method            `cls`                   Uses or changes
-                                                  class-level data; can
-                                                  be an alternative
-                                                  constructor
-
-  Static method           None automatically      Utility behavior
-                                                  related to the class
-  -----------------------------------------------------------------------
+| Method | Python passes | Typical use |
+|---|---|---|
+| Instance | `self` | Read the browser on this object |
+| Class | `cls` | Read a shared framework name |
+| Static | Neither | Validate a status code |
 
 Important points:
 
@@ -327,154 +339,10 @@ Important points:
 -   A static method receives neither automatically.
 -   `@classmethod` and `@staticmethod` are decorators.
 
-------------------------------------------------------------------------
+## Quick revision sheet
 
-## 5. Practical exercise: Build a mini automation framework class
+Create two instances. Compare instance attributes with a shared class attribute. Explain why a status check might need neither one.
 
-Create a Python class named `BaseTest` with these requirements:
+[Open the assignment and quiz](Practice.md#lesson-1)
 
-1.  A class variable named `framework_name` with the value
-    `"PyTest Framework"`.
-2.  A constructor that accepts a browser name.
-3.  An instance variable named `browser`.
-4.  An instance method named `start_test()` that prints the browser
-    name.
-5.  A class method named `get_framework_name()`.
-6.  A static method named `validate_status_code(status_code)` that
-    returns `True` for status code `200`, and `False` otherwise.
-
-Create two objects:
-
--   `test1` using Chrome.
--   `test2` using Firefox.
-
-Call the required methods.
-
-### Code
-
-``` python
-class BaseTest:
-    framework_name = "PyTest Framework"
-
-    def __init__(self, browser):
-        self.browser = browser
-
-    def start_test(self):
-        print(self.browser)
-
-    @classmethod
-    def get_framework_name(cls):
-        return cls.framework_name
-
-    @staticmethod
-    def validate_status_code(status_code):
-        return status_code == 200
-
-
-test1 = BaseTest("Chrome")
-test2 = BaseTest("Firefox")
-
-test1.start_test()
-test2.start_test()
-
-print(BaseTest.get_framework_name())
-print(BaseTest.validate_status_code(200))
-print(BaseTest.validate_status_code(404))
-```
-
-### Expected behavior
-
-Your implementation should demonstrate that:
-
--   Each object stores its own browser.
--   The class method returns the framework name.
--   The static method validates a status code without needing an object.
-
-Do not look at a solution first. Implement it independently and run it.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-Try these questions without searching online.
-
-### Multiple-choice questions
-
-**Q1. What is the difference between a class and an object?**
-
-A. They are exactly the same\
-**B. A class is a blueprint; an object is its instance**\
-C. An object is a blueprint; a class is its instance\
-D. A class only stores variables
-
-**Q2. What is the purpose of `self` in Python?**
-
-A. It creates a class\
-**B. It refers to the current object**\
-C. It is a Python keyword\
-D. It initializes the Python interpreter
-
-**Q3. What does `__init__` do?**
-
-A. Destroys an object\
-**B. Initializes an object's attributes**\
-C. Creates inheritance\
-D. Makes a method private
-
-**Q4. Which OOP pillar allows a child class to reuse parent-class
-functionality?**
-
-A. Encapsulation\
-B. Polymorphism\
-**C. Inheritance**\
-D. Abstraction
-
-**Q5. Which OOP concept allows different classes to implement the same
-method differently?**
-
-A. Encapsulation\
-**B. Polymorphism**\
-C. Inheritance\
-D. Abstraction
-
-**Q6. What does `@staticmethod` do?**
-
-A. Automatically passes `self`\
-B. Automatically passes `cls`\
-**C. Defines a method without automatic `self` or `cls`**\
-D. Makes a method abstract
-
-### Conceptual interview questions
-
-Answer in your own words:
-
-1.  What is the difference between inheritance and polymorphism? Give an
-    example from a Selenium automation framework.
-
-    **Answer:** Inheritance allows a child class to reuse and extend
-    functionality from a parent class. For example, a `LoginPage` or
-    `DashboardPage` can inherit common methods such as `open_url()` from
-    `BasePage`. Polymorphism allows classes to implement the same method
-    differently. For example, `ChromePage` and `FirefoxPage` can both
-    provide `open_browser()`, but each implementation starts its own
-    browser.
-
-2.  Why would you use abstraction in an automation framework?
-
-    **Answer:** Abstraction exposes only the essential operations and hides
-    implementation details. In an automation framework, an abstract
-    `BaseValidator` can require every validator to implement `validate()`,
-    while API, UI, and AI validators use different internal logic. This
-    creates a consistent interface and makes it easier to add or replace
-    validator implementations.
-
-3.  What is the difference between `self`, `cls`, and a static method?
-
-    **Answer:** `self` refers to the current instance and is used by
-    instance methods to access or change instance data. `cls` refers to the
-    class and is used by class methods to access or change class-level data.
-    A static method receives neither `self` nor `cls`; it behaves like a
-    utility function grouped inside the class and does not depend on instance
-    or class state.
-
-------------------------------------------------------------------------
+[Day 1 guide](README.md) · [Practice](Practice.md#lesson-1) · [Next](2_Python_Functions_Closures_Decorators_for_SDET.md)

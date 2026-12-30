@@ -1,22 +1,38 @@
-# Day 3 -- Automation Frameworks for SDET 3 / GenAI Quality Engineer
+# 2. Page Object Model
 
-## Lesson 2: Page Object Model
+[Previous](1_Automation_Framework_Architecture.md) · [Day 3 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Selenium_WebDriver.md)
 
-### Learning objectives
+## The test clicked the right button yesterday. Why did a sort change break it?
 
-By the end of this lesson, you should be able to:
+A **page object** gives tests methods for user actions such as checking an order. It keeps element lookup details in one place. Choose the target by its business identity so the test can survive a change in screen layout.
 
-- Explain how a Page Object keeps UI details out of the scenario a test is trying to prove.
-- Model a page action and a result separately, keeping the expected decision in the test.
-- Scope repeated controls to a named row or panel rather than a position.
-- Identify stale results, even if the order ID matches a previous check.
-- Distinguish a pass with a test double from a verified browser interaction.
-- Compose a page, a component, and a workflow for a synthetic returns process.
+| What you observe | How to interpret it |
+|---|---|
+| The test always clicks the first row | After a sort it can click the right type of button on the wrong order. |
+| The page finds ORD-101 and then searches inside that row | The action stays tied to the requested order even if its position changes. |
+| The page returns the displayed order and decision | The test compares both with independent expectations. The helper cannot silently decide what should pass. |
 
-**Prerequisite:** Day 1 classes and methods, and Day 3 Lesson 1 framework layers.  
-**Setup:** Python 3.10+ only. Examples use small offline doubles that simulate a returns screen. There is no browser to install and no live service to contact. Copy each Python block into the file named above it and compare its output to the transcript beneath it.
+**Try it yourself**
 
-------------------------------------------------------------------------
+Where would you put a check that the page loaded? Where would you verify that day 30 qualifies?
+
+**Check your reasoning**
+
+The page object can check that its required controls are available before interacting. The test owns the policy expectation for day 30.
+
+### A sample interview answer
+
+> I expose actions with names from the user journey and keep selectors in the page or component object. I scope repeated controls to a specific row, wait for the current operation and return observable results. The test decides whether the business outcome is right.
+
+---
+
+## Worked examples
+
+Start with the reorder example. Then follow the row ID through selection, action and observation. The local fake screen lets you practice the design before adding browser setup.
+
+**Prerequisites** — Day 1 classes and methods, and Day 3 Lesson 1 framework layers.
+
+**Setup** — Python 3.10+ only. Examples use small offline doubles that simulate a returns screen. There is no browser to install and no live service to contact. Copy each Python block into the file named above it and compare its output to the transcript beneath it.
 
 ## 1. What is a Page Object?
 
@@ -56,8 +72,6 @@ Selected by ID: ORD-101 | button: Check eligibility
 
 **Pause and predict:** What if both orders say “Eligible”? An assertion that checks only that phrase can pass even when the wrong row was clicked. Verify the visible order identity with the outcome. Otherwise, your browser can do the wrong thing and still look green.
 
-------------------------------------------------------------------------
-
 ## 2. Give the page an action and the test an expectation
 
 A clean page API describes what the user can do: `check_order`, `open_return_reason`, or `read_result`. Avoid passing raw locators through every test. A method called `click(selector)` just moves a browser call without giving it meaning. Also, avoid calling a method `check_eligible_order` if it clicks a button used for eligible, denied and unknown results alike.
@@ -83,7 +97,6 @@ class FakeScreen:
         self.result = (self.filled_id, choices.get(self.filled_id, "Unknown"))
         print("CLICK:", control)
 
-
 class ReturnsPage:
     ORDER_INPUT = "order-input"
     CHECK_BUTTON = "eligibility-button"
@@ -97,7 +110,6 @@ class ReturnsPage:
 
     def read_result(self):
         return self.screen.result
-
 
 page = ReturnsPage(FakeScreen())
 page.check_order("ORD-102")
@@ -125,8 +137,6 @@ A page object can check prerequisites, such as “the input belongs to this form
 
 **Pause and predict:** In a scratch copy, switch the test input and expected pair to ORD-404 and “Unknown.” Which lines in the Page Object need to change? None. The fake already supplies a default decision, and the class describes the same action for any ID.
 
-------------------------------------------------------------------------
-
 ## 3. Give repeated parts their own component objects
 
 A **component** models one useful region, like a result card, dialog, or order row. When a repeated label occurs ten times, start from the row that contains the correct order ID and find the label inside that region. You don't need ten different page methods. One row component can work with each row it is given.
@@ -153,7 +163,6 @@ class OrderRow:
             raise LookupError("expected exactly one eligibility button in the order row")
         return self.row["order_id"], buttons[0]
 
-
 class OrdersPage:
     def __init__(self, rows):
         self.rows = rows
@@ -163,7 +172,6 @@ class OrdersPage:
         if len(matches) != 1:
             raise LookupError(f"expected one row for {order_id}, found {len(matches)}")
         return OrderRow(matches[0])
-
 
 rows = [
     {"order_id": "ORD-102", "buttons": ["Check eligibility"]},
@@ -191,9 +199,6 @@ The page owns row lookup, and the returned `OrderRow` owns only the controls in 
 
 **Pause and predict:** Add another ORD-101 row in a scratch copy. Would `order_row` return the first match or flag a problem? It raises `LookupError` because it found two. That exposes ambiguity instead of picking a result arbitrarily. In real browser tests, agree on stable labels, roles, or test IDs; avoid CSS selectors tied to visual rearrangement unless the rearrangement is precisely the requirement.
 
-------------------------------------------------------------------------
-
-
 ## 4. Read the result for this operation, not the previous one
 
 A real application can finish a request *after* the click. “The panel exists” may describe the old panel. Checking the right order ID is necessary but not always sufficient: two successive checks can use the **same** order. If the application exposes a distinct operation reference or a reliable completion signal, use it to recognize the new result.
@@ -205,13 +210,11 @@ Save as `04_operation_identity.py`. In this fake, only `complete()` advances the
 ```python
 from dataclasses import dataclass
 
-
 @dataclass(frozen=True)
 class Result:
     request_number: int
     order_id: str
     decision: str
-
 
 class FakeResults:
     def __init__(self):
@@ -226,7 +229,6 @@ class FakeResults:
         self.latest = self.pending
         self.pending = None
 
-
 class ResultsPanel:
     def __init__(self, screen):
         self.screen = screen
@@ -236,7 +238,6 @@ class ResultsPanel:
         if (result.request_number, result.order_id) != (request_number, order_id):
             return None
         return result
-
 
 screen = FakeResults()
 panel = ResultsPanel(screen)
@@ -265,136 +266,6 @@ In a browser, don't implement synchronization by repeatedly calling an accessor 
 
 **Design check:** A reusable workflow can compose an order row, a reason dialog, and the resulting panel. It represents a goal across steps. The dialog component represents one region. Prefer composing those objects when a page needs them, rather than making every page inherit every operation. Keep real tool-specific waiting behavior visible rather than forcing a complete universal browser wrapper.
 
-------------------------------------------------------------------------
-
-## 5. Practical exercise: Model the return reason dialog
-
-The customer selects a row, opens the return reason dialog for that order, sets “damaged,” and confirms. Use a local fake with two orders, in reverse order to the test's requested ID. The confirmation panel initially shows an earlier receipt for `ORD-101` and must not be mistaken for the new receipt. Model one outstanding action at a time.
-
-### Starter template
-
-```python
-class OrdersPage:
-    def __init__(self, fake_screen):
-        self.screen = fake_screen
-
-    def open_reason_for(self, order_id):
-        # TODO: identify one row by ID, then open its dialog.
-        # Return a ReturnReasonDialog tied to that order.
-        raise NotImplementedError
-
-
-class ReturnReasonDialog:
-    def __init__(self, screen, order_id):
-        self.screen = screen
-        self.order_id = order_id
-
-    def set_reason(self, reason):
-        # TODO: set the reason in the open dialog.
-        raise NotImplementedError
-
-    def confirm(self):
-        # TODO: submit; return the new operation reference.
-        raise NotImplementedError
-
-
-def request_return(orders_page, order_id, reason):
-    # TODO: compose the page and dialog actions in order.
-    raise NotImplementedError
-
-
-# TODO: create a fake screen with two rows and an old receipt.
-# TODO: show that the new receipt isn't available immediately.
-# TODO: complete the fake operation and check ID, reference, and reason.
-# TODO: add a case where the requested row is missing or ambiguous.
-```
-
-### Expected behavior
-
-- Reordering the two rows does not change which order receives the intended action.
-- The confirmed reason belongs to the requested order; the old receipt for the same order does not satisfy the new reference.
-- Missing or ambiguous rows fail before submission.
-- The test owns the expected reason, order ID, and reference check. The page/dialog own the control selection and actions.
-- Include a browser test plan for what the fake can't prove. Name an observable wait condition and at least one failure diagnostic, without claiming you ran a browser.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. Why put locator names in a Page Object?**
-
-A. To make all assertions part of the page  
-B. To hide test outcomes from the report  
-C. To centralize screen details while tests speak in scenario actions  
-D. To eliminate browser tests
-
-**Q2. Twelve rows have a “Check eligibility” button. What should you do?**
-
-A. Click the first button every time  
-B. Find the unique order row by ID, then find its button  
-C. Choose the last row because it is newest  
-D. Select by the order's decision text before clicking
-
-**Q3. Which assertion should the test own?**
-
-A. “ORD-102 is Not eligible”  
-B. “There is a visible widget to read” only  
-C. “Click the Check button”  
-D. “The page abstractly knows how to fill a field”
-
-**Q4. Why isn't the matching order ID enough after a second check of the same order?**
-
-A. The old result may have that same ID  
-B. IDs in UI tests must always be random  
-C. Page Objects cannot expose IDs  
-D. A real browser cannot show two orders
-
-**Q5. What does the offline fake prove?**
-
-A. The HTML's accessible name is correct  
-B. The button was clicked in Chromium  
-C. The service committed a return  
-D. The modeled interaction and assertions behave as designed in the simulation
-
-**Q6. Which is an example of composition?**
-
-A. Let every page inherit every action from one base class  
-B. Pass a result card component to the pages that display one  
-C. Duplicate the result selector in all tests  
-D. Put API parsing into the row button
-
-### Answer key
-
-1. **C.** Centralizing selectors reduces how far markup changes spread.
-2. **B.** Scoped search binds the action to the right entity.
-3. **A.** This is a scenario-specific business expectation, not an interaction prerequisite.
-4. **A.** A stale result could show the same order. Match the new operation.
-5. **D.** Full browser or service behavior still requires its own evidence.
-6. **B.** Pages can contain reusable components without inheriting unrelated behaviors.
-
-### Conceptual interview questions
-
-1. Reorganize a raw browser script with repeated selectors into one page and one component. What do you keep in the test, and why?
-2. A customer can check the same order twice. Design a wait that cannot accept the old result and describe any new visible signal you would ask the team to expose.
-3. Your fake-based tests pass, but the real browser sometimes hits the wrong row. How would you isolate locator ambiguity, stale state, or actual application behavior?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 2 pass criteria
-
-- [ ] Separate scenario-specific assertions from locator and interaction code.
-- [ ] Select one named row before finding a repeated control.
-- [ ] Explain how to check the current operation when a result panel persists.
-- [ ] Complete the local dialog exercise, including a missing/ambiguous row and rejected stale receipt.
-- [ ] Explain what your offline fake does and does not prove.
-- [ ] Score at least **5 out of 6** in the MCQs and answer all three interview prompts.
-
-**Submit:** Your Python exercise, output for the three main behaviors, a short browser test plan, and your interview answers. Review them before Lesson 3: Selenium.
-
-------------------------------------------------------------------------
-
 ## Quick revision sheet
 
 | Concept | Remember |
@@ -408,7 +279,9 @@ D. Put API parsing into the row button
 | Test double | Checks modeled behavior, not real DOM or service wiring |
 | Composition | Reuse components on pages that need them |
 
-**End of Lesson 2 -- Page Object Model for SDET.**
-
 References: [Selenium: Page Object Models](https://www.selenium.dev/documentation/test_practices/encouraged/page_object_models/) and [Playwright Python: Page object models](https://playwright.dev/python/docs/pom).
+
+[Open the assignment and quiz](Practice.md#lesson-2)
+
+[Previous](1_Automation_Framework_Architecture.md) · [Day 3 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Selenium_WebDriver.md)
 

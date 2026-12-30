@@ -1,28 +1,45 @@
-# Day 3 -- Automation Framework for SDET 3 / GenAI Quality Engineer
+# 3. Selenium WebDriver
 
-## Lesson 3: Selenium WebDriver
+[Previous](2_Page_Object_Model.md) · [Day 3 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_Playwright_UI_Automation.md)
 
-### Learning objectives
+## Why can a Selenium test pass before the new result is ready?
 
-By the end of this lesson, you should be able to:
+**WebDriver** lets Python control a browser. A **locator** describes how to find an element. An **explicit wait** repeats a check until the condition is met or time runs out. If the previous result stays visible, waiting for visibility can finish too early.
 
-- Explain what WebDriver controls and where Selenium fits in a test framework.
-- Find a button by a stable selector and distinguish that selector from the element it finds.
-- Use an explicit wait for **this operation’s result**, including a second lookup of the same order.
-- Explain stale references, wrong frame/window, and intercepted clicks using observable evidence.
-- Close the browser after a failed assertion and write a small Selenium exercise with no live service.
+| What you observe | How to interpret it |
+|---|---|
+| Before the click, ORD-101 already shows Eligible | Capture the existing attempt number. The old result satisfies a simple text check. |
+| After the click, the page says Checking | The event started. Wait for a completed result tied to the requested order. |
+| A later attempt finishes for ORD-101 | Read the completed result and assert the expected decision. Save the last state if the wait expires. |
 
-**Prerequisites:** Day 1 functions and exceptions, Day 2 fixture teardown, and basic HTML tags/IDs. You can work through this lesson without the earlier Page Object lesson; it introduces the relevant pattern.  
-**Setup:** Python 3.10+, Selenium 4, a locally installed Chrome/Chromium browser, and a compatible driver available to Selenium. Use an empty practice folder. The example uses a local HTML page and no credentials or application endpoints.
+**Try it yourself**
+
+Why submit ORD-101 twice instead of switching straight to ORD-102?
+
+**Check your reasoning**
+
+A changed ID would make stale text easy to detect. Repeating the same ID forces the test to prove that a new operation completed, even when the answer is identical.
+
+### A sample interview answer
+
+> I capture the previous attempt before clicking, then use an explicit wait for a newer completed result for the intended order. I assert the business decision separately. On timeout I record the last observed state and make sure the browser closes.
+
+---
+
+## Worked examples
+
+The HTML page supplies an attempt marker for this exercise. Test the wait condition in pure Python first. In a real product, use an observable signal the application actually provides.
+
+**Prerequisites** — Day 1 functions and exceptions, Day 2 fixture teardown, and basic HTML tags/IDs. You can work through this lesson without the earlier Page Object lesson; it introduces the relevant pattern.
+
+**Setup** — Python 3.10+, Selenium 4, a locally installed Chrome/Chromium browser, and a compatible driver available to Selenium. Use an empty practice folder. The example uses a local HTML page and no credentials or application endpoints.
 
 ```bash
 python -m pip install selenium
 python -c "import selenium; print(selenium.__version__)"
 ```
 
-Selenium Manager can discover or provision available dependencies in some environments. If your setup is offline, use already approved/preinstalled browser and driver binaries. Browser startup errors are setup failures, not defects in the returns page. **Verification in this lesson:** the standard-library lab was run and the synthetic page logic was checked in a DOM stub. Selenium and a launchable Chromium binary were unavailable in the authoring environment, so real WebDriver outcomes are expected rather than observed.
-
-------------------------------------------------------------------------
+Selenium Manager can discover or provision available dependencies in some environments. If your setup is offline, use already approved/preinstalled browser and driver binaries. Browser startup errors are setup failures, not defects in the returns page. If a browser cannot start, run the pure Python helper separately and record the browser test as unverified.
 
 ## 1. Start with what a QA engineer actually needs to prove
 
@@ -38,8 +55,6 @@ A tempting test waits for any result containing the word “Eligible.” Two mis
 | Result reflects a **new** operation and the specified order | The condition belongs to this lookup; now assert the expected decision |
 
 Think of reading a receipt at a checkout counter: the printout being present does not prove it came from the transaction you just ran.
-
-------------------------------------------------------------------------
 
 ## 2. Build the synthetic page
 
@@ -91,8 +106,6 @@ byId("check").addEventListener("click", () => {
 
 Notice what changes: after each click, the page assigns a new attempt number and marks its result as checking. On completion it **replaces** the result node. That deliberate replacement makes stale-element behavior teachable. The sequence guard prevents an obsolete callback from overwriting a newer operation. `200` milliseconds represents application delay; it is **not** a recommended test sleep. An actual app may give you a request identifier, a reliable state transition, or a dedicated test marker. Pick the signal that uniquely identifies completion, not some random timing hint.
 
-------------------------------------------------------------------------
-
 ## 3. Your first WebDriver session
 
 Save as `selenium_01_smoke.py`.
@@ -101,7 +114,6 @@ Save as `selenium_01_smoke.py`.
 from pathlib import Path
 from selenium import webdriver
 from selenium.webdriver.common.by import By
-
 
 options = webdriver.ChromeOptions()
 options.add_argument("--headless")
@@ -137,8 +149,6 @@ Choose a stable ID, scoped CSS selector, or documented test attribute. A CSS sel
 
 **Pause and predict:** If the result moves into an iframe, will the original locator find it from the top-level document? No. Switch to the correct iframe first and reset with `driver.switch_to.default_content()` afterward. For multiple windows, identify the new handle or match the intended window, rather than assuming that the last handle is the right one.
 
-------------------------------------------------------------------------
-
 ## 4. Work up to an operation-specific explicit wait
 
 ### 4.1 First make the completion rule testable without Selenium
@@ -153,7 +163,6 @@ def finished_for(snapshot, previous_attempt, order_id):
     if snapshot["phase"] != "complete" or snapshot["order"] != order_id:
         return False
     return snapshot["text"] or False
-
 
 if __name__ == "__main__":
     old = {"attempt": 5, "phase": "complete",
@@ -188,7 +197,6 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
 from completion_rule import finished_for
-
 
 class ReturnsPage:
     ORDER = (By.ID, "order")
@@ -226,7 +234,6 @@ class ReturnsPage:
 
         return self.wait.until(read_new_result, f"No fresh result for {order_id}")
 
-
 options = webdriver.ChromeOptions()
 options.add_argument("--headless")
 with webdriver.Chrome(options=options) as driver:
@@ -254,106 +261,23 @@ PASS: ORD-404: Unknown
 
 ### Why it is reliable under this contract
 
-The page object keeps locator recipes, not long-lived node references. `self.wait.until(...)` polls a bounded condition. That condition returns actual text on success and `False` to continue polling. The result can be replaced during a read, so only that expected stale read is retried; we do **not** re-click. The business assertion happens once there is a fresh terminal result, producing a separate decision failure versus a missing-results timeout. Because the demo submits sequentially, a greater attempt number plus matching order is enough. A concurrent app needs its own exact request correlation.
+Follow the wait step by step.
+
+1. Find the element again using its locator. The page can replace the old element while you are reading it.
+2. Return `False` to keep waiting, or return the completed result text. Retry only a stale read. Clicking again would start another operation.
+3. Assert the decision after the wait. A timeout means a fresh result never appeared. A wrong decision is a separate failure.
+
+The lab submits one operation at a time, so an increased attempt number and matching order are enough here. With concurrent requests, match the exact operation ID.
 
 ### Debug by layer
 
-1. **Setup:** Record the Selenium/browser/driver versions and launch exception. “Cannot find browser binary” does not say anything about eligibility.
+1.
+
+**Setup** — Record the Selenium/browser/driver versions and launch exception. “Cannot find browser binary” does not say anything about eligibility.
 2. **Selection:** Check URL, frame/window, locator and match count. Missing selector and wrong browsing context look similar until you inspect where you are.
 3. **Action:** `element_to_be_clickable` checks visibility and enabled state. Overlays may still intercept. Inspect the DOM/screenshot for the obstruction and wait for its intended dismissal; don't force a JavaScript click to hide a real UX issue.
 4. **Outcome:** On `TimeoutException` report the order, prior sequence, latest sequence/phase and observed text if available. A fresh wrong decision is a business assertion failure, not a reason to increase the wait.
 5. **Isolation:** Rerun the pair in both orders and examine fixtures. Avoid arbitrary `sleep`, mixing nonzero implicit waits with explicit polling, or broadly retrying a click.
-
-------------------------------------------------------------------------
-
-## 5. Practical exercise: make your own returns page object
-
-Copy the page to `returns_practice.html`. Add `ORD-103` with outcome “Manual review.” The new page should keep the operation marker and maintain safe sequential behavior. Do not use a live returns website.
-
-### Starter template
-
-```python
-from pathlib import Path
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-
-
-class PracticePage:
-    RESULT = (By.ID, "result")
-
-    def __init__(self, driver):
-        self.driver = driver
-        # TODO: define the complete locator and wait setup.
-
-    def open(self):
-        # TODO: open returns_practice.html using a resolved local URI.
-        raise NotImplementedError
-
-    def lookup(self, order_id):
-        # TODO: record previous sequence; enter order; click once.
-        # TODO: return this operation's terminal text, not cached text.
-        raise NotImplementedError
-
-
-# TODO: own browser teardown and verify manual review, unknown, and repeated ID.
-# TODO: make a scratch run with one intentionally wrong expected decision.
-```
-
-**Expected behavior:** Three or more checks pass, including two lookups of the **same** ID. A previously rendered result does not pass the second lookup. In the scratch run, a wrong decision fails an assertion after the fresh result is found; it does not wait forever. Keep one sanitized failure excerpt. If no browser can launch, submit the reproducible setup error and independently tested completion rule; label the UI outcomes **not run**.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. What does `(By.ID, "result")` represent?**  
-A. A permanent DOM reference. B. A locator recipe. C. A browser session. D. The result text.
-
-**Q2. Which event can make a `WebElement` stale?**  
-A. Renaming a Python variable. B. Printing its locator. C. Replacing the DOM node it refers to. D. Reading the title.
-
-**Q3. Selenium's “clickable” condition is best described as:**  
-A. A completed policy evaluation. B. A visibility/enabled check, not proof against every overlay. C. A substitute for teardown. D. An instruction to force a click.
-
-**Q4. Two submissions use the same ID. What distinguishes the results?**  
-A. Order ID alone. B. Longer sleep. C. Position of the button. D. A new completed operation marker tied to the ID.
-
-**Q5. How do you handle a stale node during the expected asynchronous read?**  
-A. Re-locate during bounded polling. B. Retry the entire mutation. C. Ignore all errors. D. Disable assertions.
-
-**Q6. How do you reliably end the WebDriver session on assertion failure?**  
-A. Print the session ID. B. Call `close()` on an unrelated window. C. Use a context manager or `quit()` in `finally`. D. Rely on a longer wait.
-
-### Answer key
-
-1. **B.** The tuple describes how to locate nodes when requested.
-2. **C.** Identical markup can describe a new DOM node; the earlier handle cannot follow it.
-3. **B.** App state or an obstruction can still prevent a usable click or valid outcome.
-4. **D.** A prior terminal result can have the same ID and text.
-5. **A.** Retry the transient read only, not the action or unrelated exceptions.
-6. **C.** Teardown must be guaranteed by resource ownership.
-
-### Conceptual interview questions
-
-1. Walk through Python, WebDriver, browser and app evidence for a button that clicked cleanly but displayed no result. Where do you look first?
-2. A CI test reports stale nodes and occasionally passes with the prior order’s result. How do you separate transient stale handles from a missing or misrouted business result?
-3. Two selectors match different buttons across iframes. How would you prove what was selected without relying on sleeping or forcing the click?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 3 pass criteria
-
-- [ ] Explain locator recipe versus WebElement.
-- [ ] Distinguish action readiness, fresh completion, and decision assertion.
-- [ ] Test a repeated ID without accepting its old result.
-- [ ] Demonstrate teardown and diagnose a failure at the right layer.
-- [ ] Complete the local exercise or explicitly document an environment blocker.
-- [ ] Score **5/6** in the quiz and answer all three interview questions.
-
-**Submit:** the page and practice script, verified outputs or blocker evidence, one scratch failure excerpt, and your interview answers. For evaluation, a browser blocker means the UI checks are incomplete, not failed policy or an automatic pass.
-
-------------------------------------------------------------------------
 
 ## Quick revision sheet
 
@@ -368,7 +292,9 @@ A. Print the session ID. B. Call `close()` on an unrelated window. C. Use a cont
 | Page object | Keeps selectors and interactions together; test owns policy assertions |
 | Teardown | `with` or fixture `finally`, even after an assertion |
 
-**End of Lesson 3 -- Selenium WebDriver.**
-
 References: [Selenium waiting strategies](https://www.selenium.dev/documentation/webdriver/waits/), [element interactions](https://www.selenium.dev/documentation/webdriver/elements/interactions/), [Selenium Manager](https://www.selenium.dev/documentation/selenium_manager/).
+
+[Open the assignment and quiz](Practice.md#lesson-3)
+
+[Previous](2_Page_Object_Model.md) · [Day 3 guide](README.md) · [Practice](Practice.md#lesson-3) · [Next](4_Playwright_UI_Automation.md)
 

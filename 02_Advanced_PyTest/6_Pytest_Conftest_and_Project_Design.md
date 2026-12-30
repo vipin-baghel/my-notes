@@ -1,23 +1,40 @@
-# Day 2 -- Advanced Pytest for SDET 3 / GenAI Quality Engineer
+# 6. conftest.py and project design
 
-## Lesson 6: conftest.py and Pytest Project Design
+[Previous](5_Pytest_Plugins.md) · [Day 2 guide](README.md) · [Practice](Practice.md#lesson-6) · [Next](../03_Automation_Framework/1_Automation_Framework_Architecture.md)
 
-### Learning objectives
+## Why does a fixture work in the integration folder but fail in the unit folder?
 
-By the end of this lesson, you should be able to:
+Picture the test directory as a tree. Pytest looks for available fixtures from the test’s location outward through parent directories. A fixture in a sibling folder is outside that search path. **Visibility** determines who can request it. **Scope** determines how long a created value is reused.
 
-- Predict which fixtures a test can see and explain why a sibling fixture is invisible.
-- Recognize the different jobs of `conftest.py`, pytest configuration, and ordinary Python modules.
-- Use a scoped fixture override without mutating a shared parent object.
-- Design a project where fast and integration suites can be run and diagnosed separately.
-- Demonstrate full-run, smoke-subset, intentional-red, and fixture-setup outcomes.
+| What you observe | How to interpret it |
+|---|---|
+| `tests/conftest.py` defines an order | Tests below both unit and integration can use it. |
+| `tests/integration/conftest.py` defines a client | A test under unit cannot request that client just because both folders share a parent. |
+| A regional fixture overrides the parent policy | Build a separate configuration from the parent value so other branches retain their defaults. |
 
-**Prerequisite:** Day 2 fixtures, parametrization, hooks, markers, and plugins.  
-**Setup:** Python 3.10+ and pytest; examples verified with pytest 8.4.2. The fictional returns app is local Python. No services or credentials are needed.
+**Try it yourself**
+
+Would changing an integration-only fixture to session scope make it visible in the unit suite?
+
+**Check your reasoning**
+
+No. Lifetime and visibility are independent. Move the fixture to a shared parent only when both branches genuinely need it.
+
+### A sample interview answer
+
+> I put common fixtures in the nearest shared conftest and keep special setup local. I inspect fixture discovery from the failing test’s path, check for same-name overrides and compare selection in CI. I keep reusable business functions in regular modules.
+
+---
+
+## Worked examples
+
+Read the project tree from each test upward. In the regional override, the same-name parameter requests the parent fixture. Compare the two configurations before looking at the assertions.
+
+**Prerequisites** — Day 2 fixtures, parametrization, hooks, markers, and plugins.
+
+**Setup** — Python 3.10+ and pytest; examples verified with pytest 8.4.2. The fictional returns app is local Python. No services or credentials are needed.
 
 Run `python -m pytest --version` to see your version; install with `python -m pip install pytest` if needed. Use an empty practice folder for each project below. Run commands from that example's root, not inside its `tests` folder.
-
-------------------------------------------------------------------------
 
 ## 1. What goes where?
 
@@ -34,8 +51,6 @@ A `conftest.py` file is discovered by pytest and can share fixtures and local ho
 | Check day 31 is denied | Test module | Expected outcome remains visible |
 
 **Rule of thumb:** Place a fixture in the nearest directory containing all its consumers, not as high as possible. A large root conftest with many automatically started resources slows pure unit tests and makes failures harder to explain. Higher visibility is not better unless tests truly share that resource.
-
-------------------------------------------------------------------------
 
 ## 2. Predict the fixture search
 
@@ -56,7 +71,6 @@ Create this practice tree in `01_visibility/`. There is no runner config yet.
 # file: tests/conftest.py
 import pytest
 
-
 @pytest.fixture
 def order():
     print("SETUP: shared order")
@@ -73,7 +87,6 @@ def test_order_has_id(order):
 ```python
 # file: tests/integration/conftest.py
 import pytest
-
 
 @pytest.fixture
 def simulated_client():
@@ -115,8 +128,6 @@ Point at the concrete path: `tests/unit/test_unit.py` can see fixtures in its ow
 
 **Better fix:** If the test genuinely exercises integration, move it to that lane. If it tests pure logic, remove the client requirement or use a clearly named local fake. Don't import a conftest, copy the sibling's resource, or move an expensive fixture to root just to silence an error.
 
-------------------------------------------------------------------------
-
 ## 3. Build a project with a deliberate override
 
 In a different folder `02_returns_project/`, build this tree. The standard practice policy allows delivered orders through day 30 inclusive. The regional policy allows through day 14 inclusive. Cancelled orders are never eligible. These are synthetic limits.
@@ -156,12 +167,10 @@ from types import MappingProxyType
 
 import pytest
 
-
 @pytest.fixture(scope="session")
 def policy():
     print("SETUP: standard policy")
     return MappingProxyType({"name": "standard", "window": 30})
-
 
 @pytest.fixture
 def make_order():
@@ -177,7 +186,6 @@ from types import MappingProxyType
 
 import pytest
 
-
 @pytest.fixture(scope="session")
 def policy(policy):
     print("SETUP: regional policy")
@@ -189,7 +197,6 @@ def policy(policy):
 import pytest
 
 from returns_rules import eligible
-
 
 @pytest.mark.contract
 @pytest.mark.smoke
@@ -206,7 +213,6 @@ import pytest
 
 from returns_rules import eligible
 
-
 @pytest.mark.contract
 @pytest.mark.parametrize(
     ("age_days", "status", "expected"),
@@ -222,7 +228,6 @@ def test_standard_rules(policy, make_order, age_days, status, expected):
     order = make_order(age_days, status=status)
     assert eligible(order, window=policy["window"]) is expected
 ```
-
 
 From `02_returns_project/`, run:
 
@@ -259,8 +264,6 @@ Use `python -m pytest --setup-show -q tests/regional/test_regional.py::test_regi
 
 Use `python -m pytest --fixtures tests/regional -v` and inspect entries for `policy`. Compare `python -m pytest --fixtures tests/unit -v`. The former can show parent and regional definitions; the latter should not expose the regional override. Both commands may show unrelated built-ins and installed plugin fixtures.
 
-------------------------------------------------------------------------
-
 ## 4. Diagnose organization mistakes in order
 
 When a suite changes even though no individual test file changed:
@@ -273,9 +276,9 @@ When a suite changes even though no individual test file changed:
 
 ### A quick project design interview sketch
 
-For a production-sized test suite, sketch an importable application/package and a separate `tests` tree. Under tests, define pure business rules, contract cases, and authorized integration tests with their resource setup near the consuming lane. Keep immutable settings shared only where they are truly identical. Keep temporary orders function-local or create them explicitly through a builder. A root fixture can provide a common case ID generator while the browser-specific fixture stays in its own lane. Document the full suite, smoke suite, and one-node reproduction commands. The purpose of separation is not just tidiness: it lets a new engineer know which setup is required and what passed in CI.
+Draw a root folder with an importable application package and a separate `tests` folder. Place common setup in `tests/conftest.py`. Keep browser fixtures near the UI tests so unit tests can run without a browser.
 
-------------------------------------------------------------------------
+Share immutable settings when they really are common. Create a fresh order per test. Document three commands for the team to run the full suite, the smoke subset and one failed case by node ID.
 
 ## 5. Guided exercises with worked answers
 
@@ -291,58 +294,6 @@ For a production-sized test suite, sketch an importable application/package and 
 - **How design a large suite?** Separate fast checks from heavyweight integration through tree and clear markers. Localize expensive resources, avoid hidden state, and verify run manifests rather than trusting aggregate pass percentages.
 - **A lane accidentally uses a fake client called the same thing as the real one. What now?** Clarify names and boundaries. Inspect source fixture definitions for the failing lane and assert which resource was actually obtained. Labels alone cannot prove what your test exercised.
 
-------------------------------------------------------------------------
-
-## 7. Knowledge check: six questions
-
-1. Can sibling A automatically use a fixture defined only in sibling B’s conftest?
-   - A. Always. B. No. C. Only with `-q`.
-2. Where should a return calculation that is used by ordinary Python live?
-   - A. A regular module. B. Only in conftest. C. In a hook.
-3. What does the regional definition `policy(policy)` request?
-   - A. A fixture from a sibling. B. An infinite direct call. C. The next visible parent fixture.
-4. Does `rootdir` guarantee application importability?
-   - A. Yes. B. No. C. Only on Linux.
-5. What does `2 passed, 2 deselected` claim?
-   - A. Four passed. B. Two selected cases passed; two did not run. C. Two failed.
-6. Why create a fresh config instead of mutating the parent?
-   - A. To isolate standard and regional behavior. B. To unregister markers. C. To change the command syntax.
-
-**Answer key:** 1 B; 2 A; 3 C; 4 B; 5 B; 6 A.
-
-## 8. Independent Day 2 capstone
-
-Build a new local suite for two fictional policies: ordinary accepts through day 21, partner through day 7. Put general and partner tests in separate branches. Use project config, appropriate fixture scopes, a five-row parameterized matrix in the general lane, and a small clearly scoped diagnostic hook or explicit plugin. Do not copy the previous complete test functions unchanged.
-
-```python
-# starter: tests/conftest.py
-import pytest
-
-
-@pytest.fixture(scope="session")
-def returns_config():
-    # TODO: create and return immutable ordinary policy.
-    raise NotImplementedError
-
-
-@pytest.fixture
-def order_factory():
-    # TODO: return a callable that creates a fresh order on every call.
-    raise NotImplementedError
-```
-
-Provide a short README and evidence that:
-
-- Both lanes see ordinary order fixtures. A partner-only fake is invisible to general tests.
-- Partner days 7 and 8 produce different verdicts. Ordinary days 21 and 22 produce different verdicts.
-- Full suite and smoke subset report different exact node counts. Both `smoke` and `contract` are registered under strict markers.
-- An intentional bad assertion exits nonzero, and a missing-fixture negative control reports setup error. Keep both out of the passing default run.
-- An opt-in diagnostic neither alters outcomes nor prints raw customer inputs.
-
-**Open interview questions:** How would you investigate a fixture missing in just one branch? When does deliberately naming a different fixture beat an override? How would you prove release CI ran the full intended regression set?
-
-**Pass checklist:** Answer at least 5/6 MCQs correctly and reach 80/100: tree, visibility and isolation 30; boundary and parametrization 25; strict markers and run evidence 20; useful, noninterfering diagnostic 15; documentation and reasoning 10. No pass if a supposed general test silently uses partner settings or a diagnostic hides failure.
-
 ## Quick revision sheet
 
 - `conftest.py` shares fixtures in a directory hierarchy; normal modules contain ordinary logic.
@@ -352,4 +303,8 @@ Provide a short README and evidence that:
 - A scoped marker run is not the whole suite. Inspect the result manifest.
 
 **Official references:** [How to use fixtures](https://docs.pytest.org/en/stable/how-to/fixtures.html) · [Configuration and root directory](https://docs.pytest.org/en/stable/reference/customize.html) · [Good integration practices](https://docs.pytest.org/en/stable/explanation/goodpractices.html).
+
+[Open the assignment and quiz](Practice.md#lesson-6)
+
+[Previous](5_Pytest_Plugins.md) · [Day 2 guide](README.md) · [Practice](Practice.md#lesson-6) · [Next](../03_Automation_Framework/1_Automation_Framework_Architecture.md)
 

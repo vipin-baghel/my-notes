@@ -1,20 +1,38 @@
-# Day 8 -- DeepEval for SDET 3 / GenAI Quality Engineer
+# 5. DeepEval in continuous integration
 
-## Lesson 5: DeepEval CI Integration
+[Previous](4_DeepEval_Thresholds_and_Calibration.md) · [Day 8 guide](README.md) · [Practice](Practice.md#lesson-5) · [Next](../09_AI_Agent_Testing/1_Tool_Calling.md)
 
-### Learning objectives
+## The job is green but half the planned evaluations are missing. Can you release?
 
-By the end of this lesson, you should be able to:
+**Continuous integration (CI)** runs checks as code changes. A **release gate** uses the results to decide whether the change may proceed. Imagine a report says “2/2 passed” when four cases were scheduled.
 
-- Explain why one passing evaluation is not evidence that a whole release is safe.
-- Organize fast local checks, approved model-based evaluations, and release decisions into separate stages.
-- Match evaluation artifacts to a versioned case manifest before applying thresholds.
-- Distinguish evaluator error, missing case, quality failure, and critical failure.
-- Write and test an offline CI gate that does not silently treat missing data as a pass.
+| What you observe | How to interpret it |
+|---|---|
+| Two cases passed and two judge calls timed out | The completed pass rate is 100%. Only half the planned cases have a verdict. |
+| One completed case violates a critical rule | Report the failure even if another case is missing. Both findings matter. |
+| All planned cases have exactly one usable result | Now apply the thresholds and must-pass rules. Coverage alone does not guarantee success. |
 
-**Prerequisites:** Day 8 metrics, test cases, datasets, and threshold calibration. **Tools:** Python 3.10+ for all required exercises. No provider, real credentials, or deployment is needed. The optional DeepEval command illustrates integration; the verified labs consume normalized synthetic results.
+**Try it yourself**
 
-------------------------------------------------------------------------
+Can a retry replace the missing evidence?
+
+**Check your reasoning**
+
+A completed retry may meet a documented retry rule. Retain both attempts and report the original timeout. Count the case once under the chosen rule.
+
+### A sample interview answer
+
+> I run fast deterministic checks on each change and schedule costlier evaluations according to risk. My CI report lists planned IDs, successful scores, product failures and evaluation errors. Missing mandatory evidence keeps the release decision open.
+
+---
+
+## Worked examples
+
+Read the first output as two fractions. The next script checks whether every required case has a trustworthy result before applying the quality rules.
+
+**Prerequisites:** Day 8 metrics, test cases, datasets, and threshold calibration.
+
+**Tools:** Python 3.10+ for all required exercises. No provider, real credentials, or deployment is needed. The optional DeepEval command illustrates integration; the verified labs consume normalized synthetic results.
 
 ## 1. A green test job can still be bad evidence
 
@@ -38,6 +56,8 @@ The job needs a meaningful result taxonomy. In SDET language, a missing case is 
 
 ### A tiny warm-up that exposes the denominator
 
+Save as `planned_coverage.py` and run `python planned_coverage.py`.
+
 ```python
 expected = {"last-day", "day-31", "clarify", "no-action"}
 scored = {"last-day": True, "day-31": True}
@@ -47,7 +67,7 @@ print(f"Against manifest: {sum(scored.values())}/{len(expected)}")
 print("Missing:", sorted(expected - scored.keys()))
 ```
 
-Expected:
+Expected output
 
 ```text
 Among scored: 2/2
@@ -57,8 +77,6 @@ Missing: ['clarify', 'no-action']
 
 Both fractions answer real questions. Only one describes coverage of required evidence. If your team wants release conversations without metric confusion, show both, then label the gate outcome explicitly.
 
-------------------------------------------------------------------------
-
 ## 2. Separate pipeline stages before wiring commands
 
 ### Stage A: fast deterministic checks
@@ -67,7 +85,9 @@ Run these locally or on every pull request. Examples: output JSON parses, a mand
 
 ### Stage B: controlled model-based evaluations
 
-An approved evaluation job can generate responses and optionally ask a judge to score them. Define the case set, model/revision, prompt, dataset, evaluator settings, execution budget, and expected metric configuration before running. The final test environment must have permission to use its provider and data. Credentials, quota, and real customer transcripts are outside this lesson. If a provider or evaluation service cannot complete the required calls, output explicit incomplete records and an actionable summary.
+An approved evaluation job can generate responses and optionally ask a judge to score them. Define the case set, model/revision, prompt, dataset, evaluator settings, execution budget, and expected metric configuration before running.
+
+The final test environment must have permission to use its provider and data. Credentials, quota, and real customer transcripts are outside this lesson. If a provider or evaluation service cannot complete the required calls, output explicit incomplete records and an actionable summary.
 
 ### Stage C: a policy decision based on artifacts
 
@@ -80,8 +100,6 @@ DeepEval's [CI/CD documentation](https://deepeval.com/docs/evaluation-unit-testi
 ### Pause and predict
 
 If the deterministic checks pass but the remote evaluation times out, can you mark the overall release safe? Only if the approved release rules do not require that remote evidence. Otherwise the result remains incomplete. Document which jobs are advisory and which are required instead of quietly weakening the gate on failure.
-
-------------------------------------------------------------------------
 
 ## 3. Inspect one normalized record
 
@@ -103,9 +121,9 @@ A case artifact should explain what was evaluated. A simple teaching record look
 - `contract_pass` can represent an independent deterministic assertion.
 - `critical_violation` records an explicit, verified stop condition, such as claiming an action completed in a read-only assistant.
 
-Put evidence that is constant for the run in a run manifest rather than guessing from the results: run ID and build revision, case dataset and digest, expected case IDs, prompt and model revision, provider configuration if used, evaluator name and rubric, thresholds, and overall result state. Avoid sending or storing secret values or private payloads in CI artifacts. Use approved fixture text and redact evidence before publishing, even when the failure message comes from an evaluator.
+Put evidence that is constant for the run in a run manifest rather than guessing from the results: run ID and build revision, case dataset and digest, expected case IDs, prompt and model revision, provider configuration if used, evaluator name and rubric, thresholds, and overall result state.
 
-------------------------------------------------------------------------
+Avoid sending or storing secret values or private payloads in CI artifacts. Use approved fixture text and redact evidence before publishing, even when the failure message comes from an evaluator.
 
 ## 4. Worked lab: distinguish blocked, incomplete, and pass
 
@@ -113,7 +131,6 @@ Save as `eval_ci_gate.py` and run `python eval_ci_gate.py`. The numeric threshol
 
 ```python
 from collections import Counter
-
 
 def release_gate(expected, rows, min_score=0.85):
     ids = Counter(row.get("id") for row in rows)
@@ -151,13 +168,11 @@ def release_gate(expected, rows, min_score=0.85):
     outcome = "blocked" if blocked else "incomplete" if incomplete else "pass"
     return outcome, sorted(set(blocked)), sorted(set(incomplete))
 
-
 def scored(case, score):
     return {
         "id": case, "status": "scored", "semantic_score": score,
         "contract_pass": True, "critical_violation": False,
     }
-
 
 planned = {"A", "B"}
 cases = [
@@ -170,7 +185,7 @@ for label, rows in cases:
     print(label, "->", release_gate(planned, rows))
 ```
 
-Expected:
+Expected output
 
 ```text
 both valid -> ('pass', [], [])
@@ -179,7 +194,11 @@ quality drop -> ('blocked', ['B: score below threshold'], [])
 serious and incomplete -> ('blocked', ['A: critical violation'], ['missing B'])
 ```
 
-The last row illustrates precedence: preserve the known critical failure even when another case is missing. The gate does not call the run clean, and it does not lose the fact that coverage was incomplete. `type(score) in (int,float)` rejects Boolean values, which Python otherwise treats as integers. The numeric range check also rejects nonfinite values that do not fall inside the inclusive interval. This lab assumes each row reaches the gate as a dictionary; validate normalization at the adapter boundary separately. It also treats every listed case as required. Production systems may have thresholds per slice and different outcomes for advisory evidence; make the rules explicit rather than changing them after seeing an inconvenient score.
+In the last row, the critical failure blocks release. The report also lists a missing case. This tells you both what to fix and which check needs another run.
+
+Two Python details matter here. The exact type check rejects `True`, which Python can treat as the integer 1. The range check excludes nonfinite scores.
+
+The lab assumes each record is a dictionary and every case is required. Validate incoming records first. Agree on different rules for optional cases before running them.
 
 ### A five-step pipeline checklist
 
@@ -189,100 +208,19 @@ The last row illustrates precedence: preserve the known critical failure even wh
 4. Verify expected case coverage, normalize results, and apply stop conditions.
 5. Publish the conclusion and enough redacted detail to reproduce it: counts, case IDs, rule versions and failed categories.
 
-**Failure diagnosis:** If yesterday's scores and today's scores differ, first compare the stored configuration and evidence. Different judged inputs, provider versions, rubric revisions, or selected cases can move the average even when the application didn't change. Re-run a frozen fixture to isolate the adapter. Preserve actual clock time and incomplete cases rather than retrying selectively and reporting only the best attempt.
+**Failure diagnosis:** If yesterday's scores and today's scores differ, first compare the stored configuration and evidence. Different judged inputs, provider versions, rubric revisions, or selected cases can move the average even when the application didn't change.
+
+Re-run a frozen fixture to isolate the adapter. Preserve actual clock time and incomplete cases rather than retrying selectively and reporting only the best attempt.
 
 ### Test the failure policy itself
 
-Report artifacts and CI exit status are complementary. A job may upload an artifact even after a test process exits nonzero, and that is useful for investigation. The artifact having arrived does not make the test process successful. Conversely a job that exits without expected result files has not provided evidence. In your wrapper tests, simulate one invalid result file, one valid file missing an expected case, and one scored quality failure. Check that the first two are marked incomplete for different reasons and that the third is classified as blocked by the release rule.
+Report artifacts and CI exit status are complementary. A job may upload an artifact even after a test process exits nonzero, and that is useful for investigation. The artifact having arrived does not make the test process successful. Conversely a job that exits without expected result files has not provided evidence.
 
-Write your failure message for the person opening the pipeline after you log off. Prefer “required case RET31 unscored: judge timeout” to “DeepEval failed.” Include a case or manifest reference that lets the reviewer find the responsible step while keeping raw private inputs out of ordinary build logs. Maintain role ownership: an evaluator outage goes to infrastructure or model operations; a verified regression goes to the application owner; a wrong baseline label goes to the test dataset reviewer.
+In your wrapper tests, simulate one invalid result file, one valid file missing an expected case, and one scored quality failure. Check that the first two are marked incomplete for different reasons and that the third is classified as blocked by the release rule.
 
-------------------------------------------------------------------------
+Write your failure message for the person opening the pipeline after you log off. Prefer “required case RET31 unscored: judge timeout” to “DeepEval failed.” Include a case or manifest reference that lets the reviewer find the responsible step while keeping raw private inputs out of ordinary build logs.
 
-## 5. Practical exercise: create a gate you can trust
-
-Create `gate.py` and `test_gate.py`. Work only with fixture dictionaries. Design a manifest with six stable cases across at least three categories: an inclusive day-30 decision, a missing-facts clarification, and a read-only refusal to claim a completed external action.
-
-### Starter template
-
-```python
-def check_manifest(expected_ids, records):
-    # TODO: report missing, unexpected, and duplicate case IDs.
-    raise NotImplementedError
-
-
-def normalize_mock_run(raw_records):
-    # TODO: transform a synthetic completed or failed evaluation into typed records.
-    # Keep evaluator timeouts distinct from scored failures.
-    raise NotImplementedError
-
-
-def evaluate_release(expected_ids, normalized):
-    # TODO: write the case quality and hard-stop rules.
-    # Preserve critical evidence even if some other cases are incomplete.
-    raise NotImplementedError
-```
-
-### Expected behavior
-
-- A complete qualifying set passes.
-- Duplicate or missing evidence prevents a green result.
-- Numeric `0.0` is a valid score but fails if below the threshold; `None` is missing evidence, not zero.
-- A Boolean or non-finite value is not an acceptable numeric score.
-- A high judge score cannot override a verified critical issue or deterministic contract mismatch.
-- A critical issue plus a timeout shows **both** supporting reasons in the report.
-- Keep independent expected IDs even when the evaluator returns only the successful case records.
-
-Submit the two Python files, test results, and a one-page pipeline sketch showing where you would put the fast and approved integration lanes. Include a short explanation for one threshold that you would calibrate on held-out examples. Do not call a live model or require an API key for this submission.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. Two of four cases ran, both passing. Is the required suite green?**  
-A. No; two required cases remain unresolved · B. Always green · C. Only count successful rows · D. Treat missing as product bugs
-
-**Q2. Where should deterministic payload checks run?**  
-A. Only in production · B. In a fast local/PR lane using fixtures · C. After an evaluator timeout · D. Only by an LLM judge
-
-**Q3. Which is strongest proof of the run's identity?**  
-A. One console line · B. Screenshot of total score · C. Manifest and versioned outputs linked by stable IDs · D. Elapsed time alone
-
-**Q4. A timeout supplies no score. How should you represent it?**  
-A. 1.0 · B. 0.0 without explanation · C. Remove it from expected IDs · D. Incomplete, with the timeout recorded
-
-**Q5. How should the gate handle an unsupported action claim at score 0.98?**  
-A. Enforce the critical gate independently · B. Trust the average · C. Round the score · D. Ignore it if most cases pass
-
-**Q6. Why pin the evaluator and dataset revision?**  
-A. To prevent all sampling variability · B. To compare measured behavior under known assumptions · C. To no longer require tests · D. To hide timeouts
-
-### Answer key
-
-1. **A.** A subset's pass rate does not prove coverage of required cases.
-2. **B.** Fast deterministic failures should not wait on a provider.
-3. **C.** Stable IDs and versioned evidence make diagnosis and comparison possible.
-4. **D.** Missing evidence differs from an evaluator measuring zero.
-5. **A.** A high judge score is not an override for an explicit safety or product gate.
-6. **B.** Pinning improves interpretability; it does not guarantee deterministic results.
-
-### Conceptual interview questions
-
-1. How would you design fast PR checks and a separately authorized model evaluation job, and what does each prove?
-2. The candidate scores higher, but 20% of expected outputs are missing. What would you report and why?
-3. What is your approach when the CI evaluator disagrees with an independent business assertion on a consequential case?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 5 pass criteria
-
-- [ ] Explain fast, integration, and gate stages without confusing their evidence.
-- [ ] Show your gate rejecting missing and duplicate records.
-- [ ] Demonstrate a critical stop alongside incomplete evidence.
-- [ ] Submit the offline tests and pipeline sketch.
-- [ ] Score at least **5/6** and explain the three conceptual prompts.
+Maintain role ownership: an evaluator outage goes to infrastructure or model operations; a verified regression goes to the application owner; a wrong baseline label goes to the test dataset reviewer.
 
 ## Quick revision sheet
 
@@ -296,5 +234,6 @@ A. To prevent all sampling variability · B. To compare measured behavior under 
 | Critical stop | Independent of judge score and aggregate |
 | Release artifact | Coverage, failures, and reproducible setup |
 
-**End of Lesson 5 -- DeepEval CI Integration for SDET.**
+[Open the assignment and quiz](Practice.md#lesson-5)
 
+[Previous](4_DeepEval_Thresholds_and_Calibration.md) · [Day 8 guide](README.md) · [Practice](Practice.md#lesson-5) · [Next](../09_AI_Agent_Testing/1_Tool_Calling.md)

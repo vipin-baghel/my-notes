@@ -1,27 +1,69 @@
-# Day 1 – Lesson 4: Python Exception Handling for SDET
+# 4. Exception handling for test automation
 
-**Level:** Beginner to intermediate  
-**Estimated learning time:** 3–4 hours  
-**Prerequisites:** Python basics, functions, OOP fundamentals, Selenium basics, and API testing basics.
+[Previous](3_Python_Iterators_and_Generators_for_SDET.md) · [Day 1 guide](README.md) · [Practice](Practice.md#lesson-4) · [Next](5_Python_Collections_for_SDET_Revised.md)
 
-## Learning objectives
+## A test caught an error and pytest reported a pass. What went wrong?
 
-By the end of this lesson, you should be able to:
+An **exception** interrupts the normal flow. If a test catches it, prints a message and returns normally, the runner may see no failure. Decide whether the error is the behavior you expected, a known setup problem or a product defect.
 
-1. Use `try`, `except`, `else`, and `finally`.
-2. Handle multiple exception types safely.
-3. Understand Python's exception hierarchy and common built-in exceptions.
-4. Raise exceptions using `raise`.
-5. Create custom exception classes.
-6. Use exception chaining.
-7. Apply exception-handling best practices in automation frameworks.
-8. Handle errors in Selenium, API testing, PyTest, and test-data utilities.
-9. Build reusable exception-handling utilities.
-10. Solve coding and conceptual interview questions.
+| What you observe | How to interpret it |
+|---|---|
+| `int("abc")` raises `ValueError` in a negative test | Assert that specific exception around the conversion. Correct rejection should pass. |
+| A required field is missing from a supposedly valid fixture | Report the field and preserve the original exception so the error can be diagnosed. |
+| A test fails after opening a file or browser | Close the resource using a context manager, fixture teardown or `finally`. Preserve the failure. |
+
+**Try it yourself**
+
+If you take a screenshot inside `except`, what tells pytest that the test still failed?
+
+**Check your reasoning**
+
+Use a bare `raise` inside the handler to propagate the active exception. Keep screenshot failures from replacing the original failure. Avoid returning from `finally`.
+
+### A sample interview answer
+
+> I catch an exception only where I can handle it meaningfully. For an expected rejection I use pytest.raises. For unexpected failures I collect useful diagnostics and re-raise. When translating a low-level exception I use raise from to keep its cause.
 
 ---
 
-# Part 1 – Understanding exceptions
+## Trace the success and error paths
+
+Save as `read_status.py` and run `python read_status.py`.
+
+```python
+def read_status(raw):
+    try:
+        status = int(raw)
+    except ValueError as error:
+        raise ValueError("Expected a numeric status") from error
+    else:
+        return status
+    finally:
+        print("Finished reading", raw)
+
+assert read_status("200") == 200
+try:
+    read_status("bad")
+except ValueError as error:
+    assert isinstance(error.__cause__, ValueError)
+    print(error)
+else:
+    raise AssertionError("Invalid input was accepted")
+```
+
+Expected output
+
+```text
+Finished reading 200
+Finished reading bad
+Expected a numeric status
+```
+
+Follow the order of the last two lines. The inner function runs cleanup before the outer handler prints the error.
+
+## Worked examples
+
+First practice try, except, else and finally with a small conversion. The Selenium and API sections are later applications. Some snippets deliberately raise exceptions or rely on a driver, a file or a test fixture.
 
 ## 1. What is an exception?
 
@@ -64,7 +106,7 @@ Imagine a Selenium test cannot find a login button. An unhandled `NoSuchElementE
 
 ---
 
-# Part 2 – `try`, `except`, `else`, and `finally`
+## Part 2 – `try`, `except`, `else`, and `finally`
 
 ## 2. The `try` and `except` blocks
 
@@ -206,7 +248,7 @@ Memory aid:
 
 ---
 
-# Part 3 – Handling multiple exceptions
+## Part 3 – Handling multiple exceptions
 
 ## 5. Multiple exception handlers
 
@@ -299,7 +341,7 @@ For a deliberate fallback for unexpected ordinary application exceptions, use `e
 
 ---
 
-# Part 4 – Exception hierarchy and built-in exceptions
+## Part 4 – Exception hierarchy and built-in exceptions
 
 ## 6. Python's exception hierarchy
 
@@ -383,7 +425,7 @@ All three expressions print `True`.
 
 ---
 
-# Part 5 – Raising exceptions
+## Part 5 – Raising exceptions
 
 ## 7. The `raise` keyword
 
@@ -447,7 +489,7 @@ Logging does not mean the operation succeeded. Propagate the failure unless ther
 
 ---
 
-# Part 6 – Custom exceptions
+## Part 6 – Custom exceptions
 
 ## 8. Creating custom exception classes
 
@@ -464,13 +506,11 @@ Raise and handle it:
 class InvalidTestDataError(Exception):
     pass
 
-
 def validate_username(username):
     if not username:
         raise InvalidTestDataError("Username cannot be empty")
 
     return True
-
 
 try:
     validate_username("")
@@ -485,18 +525,14 @@ except InvalidTestDataError as error:
 class AutomationFrameworkError(Exception):
     """Base exception for automation framework."""
 
-
 class TestDataError(AutomationFrameworkError):
     """Test-data related error."""
-
 
 class APIError(AutomationFrameworkError):
     """API-related error."""
 
-
 class UIAutomationError(AutomationFrameworkError):
     """UI automation error."""
-
 
 class ConfigurationError(AutomationFrameworkError):
     """Configuration-related error."""
@@ -534,7 +570,6 @@ class APIResponseError(Exception):
             f"API Error {status_code}: {message}"
         )
 
-
 try:
     raise APIResponseError(500, "Internal server error")
 
@@ -548,7 +583,7 @@ Custom exceptions improve debugging, reporting, failure classification, and main
 
 ---
 
-# Part 7 – Exception chaining
+## Part 7 – Exception chaining
 
 ## 9. What is exception chaining?
 
@@ -601,7 +636,7 @@ except ValueError:
 
 ---
 
-# Part 8 – Exception handling in automation frameworks
+## Part 8 – Exception handling in automation frameworks
 
 ## 10. Selenium exception handling
 
@@ -664,10 +699,8 @@ except TimeoutException as error:
 from selenium.webdriver.common.by import By
 from selenium.common.exceptions import NoSuchElementException
 
-
 class ElementNotFoundError(Exception):
     pass
-
 
 def find_element(driver, locator_type, locator_value):
     try:
@@ -677,7 +710,6 @@ def find_element(driver, locator_type, locator_value):
         raise ElementNotFoundError(
             f"Element not found: {locator_value}"
         ) from error
-
 
 try:
     element = find_element(driver, By.ID, "username")
@@ -757,11 +789,9 @@ PyTest provides `pytest.raises()` to verify that an operation raises an expected
 ```python
 import pytest
 
-
 def validate_age(age):
     if age < 18:
         raise ValueError("Age must be 18 or above")
-
 
 def test_invalid_age():
     with pytest.raises(ValueError):
@@ -774,7 +804,6 @@ def test_invalid_age():
 def validate_username(username):
     if not username:
         raise ValueError("Username cannot be empty")
-
 
 def test_empty_username():
     with pytest.raises(
@@ -793,7 +822,6 @@ def divide(a, b):
 
     return a / b
 
-
 def test_division_by_zero():
     with pytest.raises(ValueError) as error:
         divide(10, 0)
@@ -806,7 +834,6 @@ def test_division_by_zero():
 ```python
 import pytest
 from selenium import webdriver
-
 
 @pytest.fixture
 def browser():
@@ -836,7 +863,6 @@ Basic implementation:
 ```python
 import json
 
-
 def load_test_data(file_path):
     try:
         with open(file_path, "r") as file:
@@ -860,18 +886,14 @@ Improved implementation:
 ```python
 import json
 
-
 class TestDataError(Exception):
     pass
-
 
 class TestDataFileNotFoundError(TestDataError):
     pass
 
-
 class InvalidTestDataFormatError(TestDataError):
     pass
-
 
 def load_test_data(file_path):
     try:
@@ -891,7 +913,7 @@ def load_test_data(file_path):
 
 ---
 
-# Part 9 – Best practices for SDET frameworks
+## Part 9 – Best practices for SDET frameworks
 
 ## 14. Ten best practices
 
@@ -927,7 +949,7 @@ except ZeroDivisionError:
 
 ---
 
-# Part 10 – Guided coding exercises with solutions
+## Part 10 – Guided coding exercises with solutions
 
 Try each exercise yourself before reading the solution.
 
@@ -943,7 +965,6 @@ def safe_divide(a, b):
     except ZeroDivisionError:
         print("Cannot divide by zero")
         return None
-
 
 print(safe_divide(10, 2))
 print(safe_divide(10, 0))
@@ -970,7 +991,6 @@ def convert_to_integer(value):
         print(f"Invalid input: {error}")
         return None
 
-
 print(convert_to_integer("100"))
 print(convert_to_integer("abc"))
 ```
@@ -988,7 +1008,6 @@ def get_username(data):
         print(f"Missing key: {error}")
         return None
 
-
 user = {"password": "admin123"}
 print(get_username(user))
 ```
@@ -1001,13 +1020,11 @@ print(get_username(user))
 class InvalidAgeError(Exception):
     pass
 
-
 def validate_age(age):
     if age < 18:
         raise InvalidAgeError("Age must be at least 18")
 
     return True
-
 
 try:
     validate_age(16)
@@ -1029,7 +1046,6 @@ def read_file(file_path):
     except FileNotFoundError as error:
         print(f"File not found: {error}")
         return None
-
 
 content = read_file("testdata.txt")
 ```
@@ -1063,15 +1079,12 @@ finally:
 ```python
 import pytest
 
-
 class InvalidTestDataError(Exception):
     pass
-
 
 def validate_username(username):
     if not username:
         raise InvalidTestDataError("Username is required")
-
 
 def test_empty_username():
     with pytest.raises(
@@ -1083,98 +1096,26 @@ def test_empty_username():
 
 ---
 
-# Part 11 – Practical assignment
-
-## 15. Build a reusable Python exception-handling utility module
-
-This assignment simulates a small reusable exception layer for an automation framework.
-
-### Project structure
-
-```text
-day1_lesson4/
-├── exceptions.py
-├── test_data_utils.py
-├── main.py
-└── test_exceptions.py
-```
-
-### Task 1: `exceptions.py`
-
-Create this hierarchy:
-
-```text
-AutomationFrameworkError
-├── TestDataError
-│   ├── TestDataFileNotFoundError
-│   └── InvalidTestDataFormatError
-├── APIError
-└── UIAutomationError
-```
-
-All classes must inherit from the correct parent.
-
-### Task 2: `test_data_utils.py`
-
-Implement:
-
-```python
-def load_json_data(file_path):
-    pass
-```
-
-Requirements:
-
-1. Load JSON data from a file.
-2. Handle `FileNotFoundError`.
-3. Handle `json.JSONDecodeError`.
-4. Raise the appropriate custom exception.
-5. Preserve the original exception using exception chaining.
-6. Return valid JSON data.
-
-### Task 3: `main.py`
-
-1. Load test data.
-2. Print the username.
-3. Handle custom exceptions.
-4. Display a meaningful error.
-5. Do not silently swallow exceptions.
-
-### Task 4: `test_exceptions.py`
-
-Write PyTest tests for:
-
-- Valid JSON data.
-- Missing JSON file.
-- Invalid JSON format.
-- Correct custom exception type.
-- Correct exception message.
-- Original exception preserved as `__cause__`.
-
-**Expected outcome:** Build a reusable exception-handling layer instead of scattering unrelated `try/except` blocks throughout an automation project.
-
----
-
-# Part 12 – Interview questions and answers
+## Part 12 – Interview questions and answers
 
 ## Basic questions
 
-**Q1. What is an exception in Python?**  
+**Q1. What is an exception in Python?**
 An exception is an event during execution that interrupts normal program flow. Python provides mechanisms to handle exceptional conditions.
 
-**Q2. What is the difference between an error and an exception?**  
+**Q2. What is the difference between an error and an exception?**
 Error is a broad term. An exception is a Python object representing an exceptional condition that can potentially be handled. Syntax errors are detected during parsing, while many other exceptions occur at runtime.
 
-**Q3. Explain try and except.**  
+**Q3. Explain try and except.**
 `try` contains code that may raise an exception. `except` handles a matching exception.
 
-**Q4. What is the purpose of else?**  
+**Q4. What is the purpose of else?**
 It executes only when the `try` block completes without an exception.
 
-**Q5. What is the purpose of finally?**  
+**Q5. What is the purpose of finally?**
 It executes during normal exception-handling flow regardless of whether the `try` block succeeds or raises an exception. It is commonly used for cleanup.
 
-**Q6. Can we use try without except?**  
+**Q6. Can we use try without except?**
 Yes. A `try` statement can use `finally` without an `except` block.
 
 ```python
@@ -1184,223 +1125,78 @@ finally:
     print("Cleanup")
 ```
 
-**Q7. Can we use multiple except blocks?**  
+**Q7. Can we use multiple except blocks?**
 Yes. Use multiple handlers for different exception types.
 
-**Q8. What happens if no exception is raised?**  
+**Q8. What happens if no exception is raised?**
 The `except` blocks are skipped. `else` executes if present, followed by `finally` if present.
 
-**Q9. Difference between raise and assert?**  
+**Q9. Difference between raise and assert?**
 `raise` explicitly raises an exception. `assert` checks a condition and raises `AssertionError` if false. Assertions can be disabled with Python optimization, so they should not replace production input validation.
 
-**Q10. What is a custom exception?**  
+**Q10. What is a custom exception?**
 A user-defined exception class, normally inheriting from `Exception`, representing a specific application or framework error.
 
 ## Intermediate questions
 
-**Q11. Why avoid bare except?**  
+**Q11. Why avoid bare except?**
 It can catch system-level exceptions such as `KeyboardInterrupt` and `SystemExit`, interfering with interruption and termination.
 
-**Q12. What is exception chaining?**  
+**Q12. What is exception chaining?**
 It connects a new exception to the original using `raise NewException from original_error`, preserving the cause for debugging.
 
-**Q13. Difference between Exception and BaseException?**  
+**Q13. Difference between Exception and BaseException?**
 `BaseException` is the root of Python's exception hierarchy. `Exception` is the parent of most ordinary application exceptions. Most application handlers should catch `Exception` or narrower types, not `BaseException`.
 
-**Q14. Difference between KeyError and IndexError?**  
+**Q14. Difference between KeyError and IndexError?**
 `KeyError` occurs when a dictionary key is missing. `IndexError` occurs when a sequence index is out of range.
 
-**Q15. Difference between ValueError and TypeError?**  
+**Q15. Difference between ValueError and TypeError?**
 `ValueError` means the type is acceptable but the value is inappropriate. `TypeError` means an operation or function received an inappropriate type.
 
 **Q16. How do you handle multiple exceptions in one block?**
 
+`int("bad")` raises `ValueError`. Passing `None` instead raises `TypeError`. Here both take the same path because we are demonstrating invalid input.
+
 ```python
+try:
+    int("bad")
 except (ValueError, TypeError) as error:
-    print(error)
+    print(type(error).__name__)
 ```
 
-**Q17. What happens if an exception occurs inside an except block?**  
+**Q17. What happens if an exception occurs inside an except block?**
 Unless handled by another suitable handler, the new exception propagates to an outer handler or terminates the current execution path. It may retain exception context.
 
-**Q18. What is pytest.raises()?**  
+**Q18. What is pytest.raises()?**
 A PyTest context manager used to verify that an operation raises an expected exception.
 
 ## SDET-specific questions
 
-**Q19. How do you handle NoSuchElementException in Selenium?**  
+**Q19. How do you handle NoSuchElementException in Selenium?**
 Catch the specific Selenium exception, log locator and test-step information, and report or propagate the failure. Ensure browser cleanup through a fixture or appropriate cleanup mechanism.
 
-**Q20. How do you handle API timeout exceptions?**  
+**Q20. How do you handle API timeout exceptions?**
 Set a request timeout and catch the appropriate timeout exception. Depending on requirements, log the failure and possibly retry transient failures under a controlled retry policy.
 
-**Q21. How do you handle exceptions in PyTest fixtures?**  
+**Q21. How do you handle exceptions in PyTest fixtures?**
 Use setup and teardown patterns, particularly `yield` fixtures, so cleanup happens even if the test fails during execution.
 
-**Q22. Should we catch AssertionError in automation tests?**  
+**Q22. Should we catch AssertionError in automation tests?**
 Generally, allow unexpected assertion failures to fail the test. Catching them and continuing can hide product defects. Any special aggregation/reporting mechanism must preserve the failed outcome.
 
-**Q23. Why use custom exceptions in automation frameworks?**  
+**Q23. Why use custom exceptions in automation frameworks?**
 They classify failures such as test-data, API, and UI automation errors, improving logging, debugging, and maintenance.
 
-**Q24. What happens if driver.quit() is not executed?**  
+**Q24. What happens if driver.quit() is not executed?**
 The browser or driver process may remain active and consume resources. Fixture teardown or appropriate cleanup helps avoid this.
 
-**Q25. How would you design exception handling for an API automation framework?**  
+**Q25. How would you design exception handling for an API automation framework?**
 Separate connection and timeout failures, HTTP failures, response parsing errors, test-data errors, and assertion failures. Use structured logging and custom exceptions where valuable, while keeping genuine test failures visible.
 
 ---
 
-# Part 13 – Knowledge check
-
-Answer these questions without referring to the lesson. The answer key follows.
-
-1. Which block executes when no exception occurs: `except`, `else`, `finally`, or `raise`?
-2. Which block is commonly used for resource cleanup?
-3. Which exception occurs when a dictionary key is missing?
-4. Which keyword raises an exception manually?
-5. What is the recommended parent class for most custom exceptions?
-6. Which handler should generally appear first: a specific exception or `Exception`?
-7. What does `pytest.raises()` verify?
-8. What does `raise NewError from error` do?
-9. Which exception is commonly raised for invalid integer conversion?
-10. Should a Selenium test silently catch every exception and continue?
-
-## Knowledge-check answer key
-
-1. `else` – it runs when the `try` block completes successfully.
-2. `finally` – commonly used for cleanup.
-3. `KeyError` – raised for a missing dictionary key.
-4. `raise` – explicitly raises an exception.
-5. `Exception` – the usual parent for custom application exceptions.
-6. Specific exception – specific handlers must precede general handlers.
-7. It verifies that the enclosed operation raises an expected exception.
-8. It raises a new exception while preserving the original as its explicit cause.
-9. `ValueError` – for example, `int("abc")`.
-10. No – silent catches hide failures; unexpected failures must remain visible.
-
----
-
-# Part 14 – Final assessment
-
-**Mandatory completion gate: pass this assessment before moving to Lesson 5.**
-
-Complete both sections in your own words and code.
-
-## Section A – Coding assessment (50 marks)
-
-Each problem carries 10 marks.
-
-### Problem 1 – Safe integer conversion
-
-Create:
-
-```python
-def safe_int(value):
-    pass
-```
-
-Requirements:
-
-- Convert the input to an integer.
-- Handle `ValueError`.
-- Return the converted integer for valid input.
-- Do not silently hide invalid input.
-
-### Problem 2 – Custom exception hierarchy
-
-Create:
-
-```text
-AutomationError
-├── TestDataError
-└── APIError
-```
-
-Write a function that raises `TestDataError` when test data is empty.
-
-### Problem 3 – JSON test-data loader
-
-Create:
-
-```python
-def load_json(file_path):
-    pass
-```
-
-Requirements:
-
-- Read a JSON file.
-- Handle missing files.
-- Handle invalid JSON.
-- Raise meaningful custom exceptions.
-- Preserve original exceptions using chaining.
-
-### Problem 4 – Selenium element utility
-
-Write:
-
-```python
-def click_element(driver, locator):
-    pass
-```
-
-Requirements:
-
-- Use Selenium.
-- Wait for the element to become clickable.
-- Click the element.
-- Handle `TimeoutException`.
-- Raise a meaningful custom framework exception.
-- Preserve the original exception.
-
-### Problem 5 – Resource cleanup
-
-Write a program that:
-
-1. Opens a file.
-2. Reads its content.
-3. Handles `FileNotFoundError`.
-4. Uses proper resource cleanup.
-5. Prints a completion message.
-
-## Section B – Conceptual assessment (50 marks)
-
-Answer these 10 questions in your own words. Each carries 5 marks.
-
-1. Explain the complete execution flow of `try`, `except`, `else`, and `finally`.
-2. What is the difference between `ValueError` and `TypeError`?
-3. Why should specific exception handlers appear before general handlers?
-4. What is the difference between `Exception` and `BaseException`?
-5. Explain the purpose of `raise`.
-6. How do you create a custom exception?
-7. What is exception chaining? Explain `raise ... from`.
-8. How would you handle `NoSuchElementException` and `TimeoutException` in Selenium?
-9. Why should an automation framework avoid silently swallowing exceptions?
-10. Explain the difference between exception handling and assertions in PyTest.
-
-## Scoring and passing criteria
-
-| Section | Marks |
-|---|---:|
-| Coding – 5 problems | 50 |
-| Conceptual – 10 questions | 50 |
-| **Total** | **100** |
-
-Passing criteria:
-
-- Minimum overall score: **80/100**.
-- Coding section: minimum **35/50**.
-- Conceptual section: minimum **35/50**.
-- No critical misunderstanding of exception handling or test-failure propagation.
-
-Evaluation will consider code correctness, appropriate exception classes, propagation, custom exception design, chaining, cleanup, framework-level design, conceptual clarity, and interview-quality explanations.
-
-If you do not pass, revise the weak areas and repeat the relevant assessment. Do not proceed until the assessment is passed.
-
----
-
-# Part 15 – Revision sheet
+## Quick revision sheet
 
 | Concept | Remember |
 |---|---|
@@ -1427,26 +1223,6 @@ If you do not pass, revise the weak areas and repeat the relevant assessment. Do
 
 ---
 
-# Lesson 4 completion checklist
+[Open the assignment and quiz](Practice.md#lesson-4)
 
-- [ ] Understand `try`, `except`, `else`, and `finally`.
-- [ ] Practice handling multiple exceptions.
-- [ ] Understand the exception hierarchy.
-- [ ] Practice raising exceptions.
-- [ ] Create custom exception classes.
-- [ ] Understand exception chaining.
-- [ ] Practice Selenium exception handling.
-- [ ] Practice API exception handling.
-- [ ] Practice PyTest `raises` and fixtures.
-- [ ] Complete guided coding exercises.
-- [ ] Complete the practical assignment.
-- [ ] Answer interview questions.
-- [ ] Pass the knowledge check.
-- [ ] Submit the final coding assessment.
-- [ ] Submit the conceptual assessment.
-
-## Required next step
-
-Complete the guided exercises first, then the practical assignment, and finally submit the final assessment. Your code and answers will be evaluated, mistakes will be explained, and you can retry weak areas.
-
-**Lesson 5 remains locked until you pass the Lesson 4 final assessment.**
+[Previous](3_Python_Iterators_and_Generators_for_SDET.md) · [Day 1 guide](README.md) · [Practice](Practice.md#lesson-4) · [Next](5_Python_Collections_for_SDET_Revised.md)

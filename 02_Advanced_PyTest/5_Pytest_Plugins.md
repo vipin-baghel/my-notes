@@ -1,23 +1,40 @@
-# Day 2 -- Advanced Pytest for SDET 3 / GenAI Quality Engineer
+# 5. Writing and testing pytest plugins
 
-## Lesson 5: Pytest Plugins
+[Previous](4_Pytest_Markers_and_Selection.md) · [Day 2 guide](README.md) · [Practice](Practice.md#lesson-5) · [Next](6_Pytest_Conftest_and_Project_Design.md)
 
-### Learning objectives
+## When would you turn a helper into a pytest plugin?
 
-By the end of this lesson, you should be able to:
+A helper is ordinary Python you call yourself. A **plugin** lets pytest call your code, for example to register a command-line flag and supply a fixture. Consider two suites that must use the same regional return window.
 
-- Decide whether a QA capability belongs in a plain helper, a local conftest, or a plugin.
-- Write a small plugin that exposes a fixture and load it explicitly.
-- Register a CLI option and marker; trace the configuration from command line to test.
-- Read plugin loading evidence and isolate a plugin conflict without hiding failures.
-- Test the plugin using an independent consumer and a deliberately failing test.
+| What you observe | How to interpret it |
+|---|---|
+| Only the date calculation is shared | Put it in a regular Python module and test it directly. |
+| A single project needs a regional option | A local conftest can register the option and expose the chosen configuration. |
+| Several independent projects need the same option and fixture | A versioned plugin can provide that behavior consistently. |
 
-**Prerequisite:** Fixtures, parametrization, hooks, and markers from Lessons 1–4.  
-**Setup:** Python 3.10+ and pytest; examples verified with pytest 8.4.2. Use separate empty folders for the three examples. All data is a fictional returns policy. No server, account, or credentials are used.
+**Try it yourself**
+
+A plugin file exists beside the test, but pytest says the option is unrecognized. What would you check?
+
+**Check your reasoning**
+
+Verify registration with `--trace-config` and check the option in `--help`. Load the local teaching plugin explicitly with `-p`. A file on disk alone does not register the option.
+
+### A sample interview answer
+
+> I package behavior as a plugin when several suites need the same pytest integration. I keep business rules in normal modules. I test the plugin from a consuming suite using valid settings, invalid settings and an intentional failure to ensure reporting remains honest.
+
+---
+
+## Worked examples
+
+Follow the region flag from command-line parsing to the fixture and then the test. Day 15 is the useful case because it passes a 30-day policy and fails a 14-day policy.
+
+**Prerequisites** — Fixtures, parametrization, hooks, and markers from Lessons 1–4.
+
+**Setup** — Python 3.10+ and pytest; examples verified with pytest 8.4.2. Use separate empty folders for the three examples. All data is a fictional returns policy. No server, account, or credentials are used.
 
 Check your version with `python -m pytest --version`. If pytest is not present in your learning environment, install it with `python -m pip install pytest`. Run the examples from the indicated example folder. Do not copy expected terminal output into the Python files.
-
-------------------------------------------------------------------------
 
 ## 1. What problem does a plugin solve?
 
@@ -34,8 +51,6 @@ A **plugin** is a module or object that pytest registers. It can supply hooks an
 
 **Think before adding a plugin:** What capability should consumers see? Which tests require it? What should happen when it is not loaded? Can we test a failure without losing pytest’s normal failure signal? Today the public interface is a named fixture, one prefixed option, and one explicit marker. We will not introduce network requests, change test selection, rewrite outcomes, or create resources during import.
 
-------------------------------------------------------------------------
-
 ## 2. Hello, plugin: definition versus registration
 
 Start in `01_first_plugin/`. Save both files here.
@@ -43,7 +58,6 @@ Start in `01_first_plugin/`. Save both files here.
 ```python
 # file: returns_hello_plugin.py
 import pytest
-
 
 @pytest.fixture
 def lab_label():
@@ -89,8 +103,6 @@ If the error is `Error importing plugin`, check module name and importability. I
 
 After the passing run, remove `-p` and confirm the setup error returns. This negative control proves the suite depended on registration, not an unrelated fixture already configured in your environment. In a company suite do this in a disposable reproduction, not by disabling a required plugin in release CI.
 
-------------------------------------------------------------------------
-
 ## 3. Make the option flow visible
 
 Switch to an independent folder `02_policy_plugin/`. For this training lab, `STANDARD` is a delivered, unopened standard order. Region `standard` has an inclusive 30-day window; region `pilot` has an inclusive 14-day window. The flags are fictional training settings and do not select a real environment.
@@ -101,7 +113,6 @@ from types import MappingProxyType
 
 import pytest
 
-
 def pytest_addoption(parser):
     group = parser.getgroup("returns lab")
     group.addoption(
@@ -111,12 +122,10 @@ def pytest_addoption(parser):
         help="Select the synthetic standard (30) or pilot (14) policy.",
     )
 
-
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "returns_lab_contract: deterministic returns policy check"
     )
-
 
 @pytest.fixture(scope="session")
 def returns_lab_policy(pytestconfig):
@@ -138,12 +147,10 @@ import pytest
 
 from returns_rules import eligible
 
-
 @pytest.mark.returns_lab_contract
 def test_day_14_is_allowed(returns_lab_policy):
     print("TEST: day 14")
     assert eligible(14, window=returns_lab_policy["window"], status="delivered")
-
 
 @pytest.mark.returns_lab_contract
 def test_day_15_depends_on_region(returns_lab_policy):
@@ -151,7 +158,6 @@ def test_day_15_depends_on_region(returns_lab_policy):
     expected = {"standard": True, "pilot": False}[returns_lab_policy["region"]]
     result = eligible(15, window=returns_lab_policy["window"], status="delivered")
     assert result is expected
-
 
 def test_cancelled_order_is_denied(returns_lab_policy):
     assert not eligible(1, window=returns_lab_policy["window"], status="cancelled")
@@ -183,8 +189,6 @@ Expected:
 
 The test oracle is explicit by region, not hidden behind the same formula being tested. If the plugin accidentally reports the wrong window for pilot, day 15 disagrees with the expected table. Day 14 checks a boundary that is allowed under both configurations. For full coverage, add tests for day 30 and day 31, and make a separate assertion about the plugin’s window values. The mapping is shallowly read-only. That's enough here because its values are immutable strings and integers. Nested mutable data would need separate initialization or a deeper immutable representation.
 
-------------------------------------------------------------------------
-
 ## 4. How plugins load and coexist
 
 There are multiple ways for a plugin to be registered. You don’t need to memorize discovery order for every historical pytest version. Know what **you** requested and how to prove what actually loaded.
@@ -213,9 +217,15 @@ python -m pytest -p returns_policy_plugin --markers
 python -m pytest -p returns_policy_plugin --trace-config --collect-only -q
 ```
 
-Look for `--returns-lab-region` in the first result, `returns_lab_contract` in the second, and `returns_policy_plugin` in the plugin registration lines of the third. The complete inventory changes across environments. Compare actual outputs instead of copying a fixed number of registered plugins. In controlled Unix-like shell diagnostics, `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -p returns_policy_plugin -q` disables third-party auto-discovery while still loading the explicit module. In PowerShell, set `$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"` before running the command and remove that environment variable afterward. This is a focused diagnosis, not a reason to bypass project controls.
+Match each command to one observation.
 
-------------------------------------------------------------------------
+| Command option | Look for |
+|---|---|
+| `--help` | `--returns-lab-region` |
+| `--markers` | `returns_lab_contract` |
+| `--trace-config` | `returns_policy_plugin` among the registered plugins |
+
+For an isolated diagnosis in a fresh PowerShell terminal, set `$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"` and run `python -m pytest -p returns_policy_plugin -q test_policy_plugin.py`. The explicitly named plugin still loads. Close that terminal afterward so the setting does not affect your normal test runs.
 
 ## 5. Validate from an independent consumer
 
@@ -225,7 +235,6 @@ The previous lab proved configuration wiring. Now challenge the assumptions: doe
 # file: test_expected_red.py
 import pytest
 
-
 @pytest.mark.returns_lab_contract
 def test_deliberate_red_control(returns_lab_policy):
     assert returns_lab_policy["window"] == -1, "deliberate red control"
@@ -234,8 +243,6 @@ def test_deliberate_red_control(returns_lab_policy):
 Run `python -m pytest -q -p returns_policy_plugin --strict-markers test_expected_red.py`. Expect **one failed**, text containing `deliberate red control`, and exit 1. Then compare a valid command, the malformed-region command, and this intentional red run. There are three distinct expected states: success, configuration rejected, and a real test failure. A plugin that catches or rewrites the third outcome into a pass is invalid for this exercise.
 
 In automation, record the command, dependency versions, exit status, and specific collected/selected/passed counts you expect. Using an isolated process catches plugin dependencies from the author’s environment and avoids guessing how several runs interact in the same process. As regression coverage expands, you can use pytest’s optional `pytester` fixture to create temporary projects deliberately; see official documentation before enabling it.
-
-------------------------------------------------------------------------
 
 ## 6. Guided practice with worked answers
 
@@ -264,62 +271,6 @@ The pilot command says `2 passed, 1 deselected`. Can we say the cancelled-order 
 3. **Where does the business assertion live?** In the consuming test or named domain assertion helper. The plugin supplies predictable resources and configuration; it should not disguise whether the return was correctly allowed.
 4. **Can a session fixture be a singleton across xdist workers?** Do not assume so. Each worker process can initialize its own session fixtures; share externally with explicit design only if appropriate.
 
-------------------------------------------------------------------------
-
-## 8. Knowledge check: six questions
-
-1. A file called `returns_plugin.py` sits next to a test. Will pytest register it automatically?
-   - A. Yes, every Python file is a plugin. B. Not without a discovery or registration mechanism. C. Only if `-s` is used.
-2. What registers a CLI option?
-   - A. `pytest_addoption`. B. `pytest_runtest_call`. C. `@pytest.mark.`
-3. What happens when `--returns-lab-region=typo` is supplied to the lab?
-   - A. The test silently uses default. B. Test assertion fails. C. CLI parsing rejects it before execution.
-4. Which command shows which plugins registered?
-   - A. `--trace-config`. B. `--maxfail=1`. C. `--lf`.
-5. Why prefix a plugin's CLI options and fixture names?
-   - A. To run tests alphabetically. B. To reduce collisions and communicate ownership. C. To avoid registering them.
-6. Does disabling installed-plugin auto-discovery disable explicitly loaded modules?
-   - A. Yes. B. Only on Windows. C. No.
-
-**Answer key:** 1 B; 2 A; 3 C; 4 A; 5 B; 6 C.
-
-## 9. Independent assignment: build a return-channel plugin
-
-Implement a new local `returns_channel_plugin.py` for a fictional fast lane: `portal` gets a 20-day window, `store` gets a 10-day window. Do not import the lab plugin or copy the solved policy test.
-
-```python
-# starter: returns_channel_plugin.py
-import pytest
-
-
-def pytest_addoption(parser):
-    # TODO: add prefixed --returns-lab-channel with two valid values.
-    pass
-
-
-def pytest_configure(config):
-    # TODO: register returns_channel_contract.
-    pass
-
-
-@pytest.fixture(scope="session")
-def returns_channel_policy(pytestconfig):
-    # TODO: read the channel and return immutable settings.
-    raise NotImplementedError
-```
-
-Write a separate consumer test module and a short README with the run commands. Submit evidence that:
-
-- Default and explicit `portal` sessions enforce the specified inclusive boundary.
-- `store` rejects day 11 and accepts day 10.
-- Invalid `kiosk` causes a usage error before a test executes.
-- A strict-marker run with the plugin recognizes `returns_channel_contract`.
-- An intentionally false assertion still fails in an isolated red-control file. Show exit statuses for valid, invalid, and deliberately failing runs.
-
-**Open interview questions:** How did you decide this belonged in a plugin? How would you prove your previously missing flag is registered early enough? Which parts of your shared fixture are safe to reuse between tests and which data do you recreate?
-
-**Pass checklist:** Get 5/6 MCQs correct. Score at least 80/100: explicit interface and loading 25; option validation and immutable fixture 25; boundary, marker, and failure evidence 35; concise diagnostics and interview reasoning 15. Do not pass if malformed values slip through or a genuine assertion failure is hidden.
-
 ## Quick revision sheet
 
 - A plugin is registered behavior, not any Python file on disk.
@@ -329,4 +280,8 @@ Write a separate consumer test module and a short README with the run commands. 
 - Test green, invalid-configuration, and genuine red controls before trusting a plugin in CI.
 
 **Official references:** [Writing plugins](https://docs.pytest.org/en/stable/how-to/writing_plugins.html) · [Installing and using plugins](https://docs.pytest.org/en/stable/how-to/plugins.html).
+
+[Open the assignment and quiz](Practice.md#lesson-5)
+
+[Previous](4_Pytest_Markers_and_Selection.md) · [Day 2 guide](README.md) · [Practice](Practice.md#lesson-5) · [Next](6_Pytest_Conftest_and_Project_Design.md)
 

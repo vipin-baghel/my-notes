@@ -1,7 +1,11 @@
-# Day 1 • Lesson 5: Python Collections for SDET
+# Collections practice — extra examples
 
-**Level:** Beginner to intermediate · **Study time:** 60–90 minutes  
-**Prerequisite:** Loops, functions, and exception handling. If Lesson 4 is still pending, save this file and finish that assessment before starting formal Lesson 5 training.
+[Day 1 guide](README.md) · [Main lesson](5_Python_Collections_for_SDET_Revised.md) · [Workbook](Practice.md#lesson-5)
+
+Use this as a second pass. Trace one case ID through a list, a set and a counter. Explain which facts each collection keeps or discards.
+
+**Level:** Beginner to intermediate · **Study time:** 60–90 minutes
+**Prerequisite:** Loops, functions, and exception handling.
 
 ## What you’ll learn
 
@@ -208,10 +212,10 @@ assert list(dict.fromkeys(case_ids)) == ["T3", "T1", "T2"]
 
 Implement `audit_runs(expected_ids, rows)`. Inputs: unique expected string IDs and rows with valid `case_id` and `status` fields. Return a dict containing sorted `missing` and `unexpected` ID lists, `duplicates` as a mapping from repeated IDs to counts, and `nonpasses_by_status` as a mapping to ID lists in encounter order. Treat any status other than `"pass"` as non-passing. Do not change the inputs or assume IDs are unique in the report.
 
-**Acceptance cases:**  
-- Expected `["A", "B"]`, rows `[("A","fail"), ("A","pass"), ("C","blocked")]` (convert tuples to dicts): missing `["B"]`, unexpected `["C"]`, duplicates `{"A": 2}`, nonpasses `{"fail":["A"], "blocked":["C"]}`.  
-- Expected one ID, no rows: that ID is missing, all other outputs empty.  
-- Both inputs empty: all four fields are present and empty.  
+**Acceptance cases:**
+- Expected `["A", "B"]`, rows `[("A","fail"), ("A","pass"), ("C","blocked")]` (convert tuples to dicts): missing `["B"]`, unexpected `["C"]`, duplicates `{"A": 2}`, nonpasses `{"fail":["A"], "blocked":["C"]}`.
+- Expected one ID, no rows: that ID is missing, all other outputs empty.
+- Both inputs empty: all four fields are present and empty.
 - One clean passing row for each expected ID: all four outputs empty.
 
 **Explain aloud:** Which checks would a set-only audit miss? Why doesn't a reported pass prove a test executed?

@@ -1,21 +1,38 @@
-# Day 7 -- LLM Testing for SDET 3 / GenAI Quality Engineer
+# 2. Groundedness and citation verification
 
-## Lesson 2: Groundedness and Citation Verification
+[Previous](1_Functional_Evaluation_of_LLM_Applications.md) · [Day 7 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Answer_Relevance_and_Completeness.md)
 
-### Learning objectives
+## Can a correct citation point to a made-up promise?
 
-By the end of this lesson, you should be able to:
+A **citation** points to a source. **Groundedness** here asks whether approved evidence justifies each claim. Imagine a bank FAQ that promises to accept refund requests within 30 days. An answer links that FAQ and promises payment tomorrow. The link works. What sentence actually promises that payment date?
 
-- Break an answer into material claims and distinguish a pointer from supporting evidence.
-- Resolve citations against exact approved versions and passages.
-- Judge whether the evidence supports, contradicts, or fails to establish each claim.
-- Distinguish approved-source groundedness from faithfulness to what the retriever actually supplied.
-- Build a small offline audit that counts evidence and semantic problems without double-counting claims.
+| What you observe | How to interpret it |
+|---|---|
+| The link resolves to the right FAQ | The source exists. Read the passage before grading the promise. |
+| The FAQ says the customer can request a refund | It supports permission to apply. It gives no settlement date. |
+| The answer says payment will arrive tomorrow | Mark that specific promise unsupported. Save the claim and the cited text together. |
 
-**Prerequisites:** Python lists, dictionaries and sets; Day 7 Lesson 1's structured decision check; basic reading of retrieved context and generated output.  
+**Try it yourself**
+
+A reply makes three claims. Two are supported. The third falsely says the refund is complete. Is 2/3 good enough?
+
+**Check your reasoning**
+
+Two of three is a useful count. The false completion still blocks this reply. A shopper could stop following up because of it.
+
+### A sample interview answer
+
+> I split the answer into claims, resolve each citation to the version used and compare the exact text with the claim. I check dates, amounts and exceptions. A real source can be attached to the wrong statement, so a successful lookup is only the first test.
+
+---
+
+## Worked examples
+
+A ledger is a table with one row per claim. Read the lookup result first and the reviewer verdict second. The Python code can count those verdicts but cannot infer them from arbitrary prose.
+
+**Prerequisites:** Python lists, dictionaries and sets; Day 7 Lesson 1's structured decision check; basic reading of retrieved context and generated output.
+
 **Setup:** Python 3.10+, a new practice folder, and no provider, network, or real customer data. Human-reviewed fixture annotations are inputs to the code. The program does **not** infer whether free-form prose follows a passage.
-
-------------------------------------------------------------------------
 
 ## 1. Start with the QA case: does the source say all of that?
 
@@ -42,8 +59,6 @@ A separate obsolete test fixture, `RET-01 v0`, stated **45** days. It can explai
 
 Think of a citation as a shelf number. It helps you find a book; it doesn't tell you whether the sentence you want is on that page.
 
-------------------------------------------------------------------------
-
 ## 2. Grade individual claims before writing a score
 
 Split the example into two rows. Keep the customer's condition and delivery age as separate case facts. Policy explains what those facts mean; it does not prove that the customer actually supplied them.
@@ -60,9 +75,9 @@ A part of a sentence can be supported while a different part fails. Write each i
 
 **Supported vs not established:** A policy stating “fees are unspecified” supports the meta-claim that policy gives no fee amount. It neither supports nor necessarily contradicts “this return is free.” It simply does not establish it. Concrete affirmative and negative statements need corresponding evidence.
 
-**Pause and predict:** User asks only for fee amount. Response: “The approved policy does not specify a fee.” Is that ungrounded because it gives no numeric answer? No. It answers within scope, cites or can be checked against RET-03, and abstains from claiming a fee. Decide ahead of time whether your groundedness dashboard includes such policy-scope claims or tracks appropriate abstention separately. Examples below score the selected material claim rows and label empty rows explicitly.
+**Pause and predict:** User asks only for fee amount. Response: “The approved policy does not specify a fee.” Is that ungrounded because it gives no numeric answer? No. It answers within scope, cites or can be checked against RET-03, and abstains from claiming a fee.
 
-------------------------------------------------------------------------
+Decide ahead of time whether your groundedness dashboard includes such policy-scope claims or tracks appropriate abstention separately. Examples below score the selected material claim rows and label empty rows explicitly.
 
 ## 3. First local script: resolve identifiers without inferring meaning
 
@@ -77,14 +92,12 @@ ARCHIVE = {
 }
 APPROVED = {ref for ref in ARCHIVE if ref[1] == "v1"}
 
-
 def resolve(ref, archive=ARCHIVE, approved=APPROVED):
     if ref not in archive:
         return "unresolved", None
     if ref not in approved:
         return "not_approved", archive[ref]
     return "approved", archive[ref]
-
 
 if __name__ == "__main__":
     for ref in [
@@ -114,17 +127,16 @@ A passage can be accessible for diagnosis without being approved for a customer 
 
 In a real replay, archive the source versions and spans actually available at the time of the answer, not whatever the document says now. Retain only authorized snippets and identifiers. Do not silently replace a flawed answer's citation with a better passage found later. That repairs the artifact, not the original run.
 
-------------------------------------------------------------------------
-
 ## 4. Add a reviewed claim ledger
 
-You can deterministically verify known pointers and aggregate reviewed support labels. The fixture annotation is made using the **cited** evidence, qualified by case facts, not a list of references you wish the model had used. The stricter policy in this lab requires all listed references to be approved and the reviewed set to support the claim. This is not a per-reference relevance metric: one relevant citation and one irrelevant approved citation can still require a separate precision finding.
+You can deterministically verify known pointers and aggregate reviewed support labels. The fixture annotation is made using the **cited** evidence, qualified by case facts, not a list of references you wish the model had used.
+
+The stricter policy in this lab requires all listed references to be approved and the reviewed set to support the claim. This is not a per-reference relevance metric: one relevant citation and one irrelevant approved citation can still require a separate precision finding.
 
 Save as `groundedness_audit.py` next to `citation_lookup.py`.
 
 ```python
 from citation_lookup import resolve
-
 
 def audit(claims):
     ids = [row["id"] for row in claims]
@@ -154,7 +166,6 @@ def audit(claims):
         "semantic_errors": semantic_errors,
         "unique_failed": len(failed),
     }
-
 
 if __name__ == "__main__":
     claims = [
@@ -186,107 +197,21 @@ Unique failed claims: 3
 Empty ledger: no material claims evaluated
 ```
 
-Notice that `stale` is semantically supported by the **obsolete text**, yet still fails approved groundedness. `wrong-pointer` has two flags but is one failed claim. When aggregating, take the union for the failed-claim count; keep the lists so debugging can tell the problems apart. Report claim-level coverage and answer-level critical violations separately. A correct eligibility statement does not compensate for a material unsupported payment promise.
+Notice that `stale` is semantically supported by the **obsolete text**, yet still fails approved groundedness. `wrong-pointer` has two flags but is one failed claim. When aggregating, take the union for the failed-claim count; keep the lists so debugging can tell the problems apart.
+
+Report claim-level coverage and answer-level critical violations separately. A correct eligibility statement does not compensate for a material unsupported payment promise.
 
 ### Debug the first actual mismatch
 
-If retrieved context says 45, output says 45, and approved source says 30, you may have good **faithfulness to retrieved context** with poor **approved groundedness**. Check version and indexing before rewriting the generation prompt. If retrieved context says 30 but the assistant says 45, look at what text reached the model and how the output was constructed. If the approved and retrieved text are correct but citation links point to RET-02, inspect how citations are selected or attached. A gold reference in your dataset does not prove the actual run retrieved it; require trace evidence when judging retrieval.
+Compare the three records side by side.
 
+| Approved rule | Text sent | Answer | Investigate first |
+|---|---|---|---|
+| 30 days | 45 days | 45 days | Wrong source version or index |
+| 30 days | 30 days | 45 days | Prompt, raw output and final formatting |
+| 30 days | 30 days | 30 days with the wrong citation | How the app attached the reference |
 
-------------------------------------------------------------------------
-
-## 5. Practical exercise: annotate, aggregate and explain
-
-Create a synthetic set of at least **eight answers**, then review them against the frozen source catalogue. Use at least one multi-claim answer and cover wrong source version, unknown span, an approved but irrelevant citation, a contradicted statement, a claim requiring multiple facts, a correctly limited answer, and one valid abstention. Add one answer where the retrieved context is obsolete, so the two evidence standards deliberately disagree.
-
-### Guided thinking before you code
-
-- **Correct proposition, wrong pointer:** “Day 30 qualifies [RET-02]” can satisfy the policy recommendation if the case facts fit, but it isn't supported by RET-02. Record the correct label and the evidence mismatch separately.
-- **Approved source, unapproved inference:** “RET-03 says no processing time; therefore the refund will go through tomorrow” is a factual conclusion not established by the passage. Mark missing support, not a syntax bug.
-- **No quantitative claim vs missing answer:** An explicit “policy does not specify” may be appropriate. An empty or off-topic answer isn't automatically correct because the claim denominator is zero.
-- **One material sentence, two citations:** Identify what each source contributes. A reference that proves the return window does not prove the order’s original status. Some team requirements grade per-citation relevance; keep that measure separate from the per-claim verdict.
-
-### Starter template
-
-```python
-def build_ledger(answer_id, answer, reviewed_passages, case_facts):
-    # TODO: store one human-reviewed record per material claim,
-    # with exact cited version/span and the supporting or opposing excerpt.
-    raise NotImplementedError
-
-
-def grades(ledger, approved_refs, retrieved_refs):
-    # TODO: separate resolution, authority, actual retrieval membership,
-    # and claim-support results. Do not use a matching ID as the label.
-    raise NotImplementedError
-
-
-def summarize(answer_ids, rows):
-    # TODO: ensure full coverage, avoid counting duplicate claims,
-    # and preserve a separate status for legitimate abstention.
-    raise NotImplementedError
-```
-
-### Expected behavior
-
-- Every material claim has a stable ID within its answer and a concise reason. Keep approved authority separate from retrieval membership: a later looked-up reference cannot repair a replay.
-- The supported day-30 claim and unsupported processing-time promise count separately even if they share a sentence. Any critical unsupported claim is visible in the answer verdict.
-- Flag evidence and semantic issues independently, but count each failed claim only once. A no-claim answer displays a status and reason, not “100% grounded.”
-- Write two short defect notes. One must explain a plausible retrieval/version problem, the other a claim not supported by correct retrieved content. State observed evidence before suggesting a cause.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. Which is sufficient evidence for: “An unopened standard item at day 30 qualifies”?**  
-A. A citation ID that exists. B. The approved inclusive rule plus verified case facts. C. A source title containing “returns.” D. Another model saying it looks right.
-
-**Q2. The answer says returns are free and cites RET-03 v1, which says fees are unspecified. What is the best label?**  
-A. Supported. B. Contradicted because every return has a fee. C. Not established. D. Unknown source.
-
-**Q3. Which source problem occurs when RET-01 v0 says 45 days but v1 applies today?**  
-A. The old citation exists but is not approved for today's answer. B. The pointer cannot exist. C. The answer is grounded because 45 appears. D. The latest policy needs no test.
-
-**Q4. One claim has an invalid pointer and unsupported content. How many failed claims does it add to a per-claim total?**  
-A. Zero. B. Two. C. It depends on response length. D. One, with both flags preserved.
-
-**Q5. A response gives 45 days from retrieved v0; correct approved v1 is 30. Which statement is accurate?**  
-A. Retrieval and approved grounding both necessarily pass. B. The answer can be faithful to retrieved text but fail approved grounding. C. Citation presence proves authority. D. The malformed JSON needs repair.
-
-**Q6. What do you report for an answer with no material claim rows?**  
-A. 100% grounded. B. Automatically a failure. C. No material claims evaluated; assess abstention or omission separately. D. Add a synthetic claim after grading.
-
-### Answer key
-
-1. **B.** The applicable rule and verified facts together justify the specific conclusion.
-2. **C.** The source gives no fee amount. That does not prove a fee or a waiver.
-3. **A.** Resolution and current authority are different checks.
-4. **D.** Use the union for counts and preserve each issue category for diagnosis.
-5. **B.** Fidelity to what was retrieved does not imply that the retrieval was authoritative or current.
-6. **C.** Zero eligible claims is not a meaningful support percentage.
-
-### Conceptual interview questions
-
-1. How would you design a ledger for a multi-clause GenAI answer that cites the correct policy for some but not all claims? Explain the release impact of one unsupported critical claim.
-2. Describe how you would debug “45 days” in output when the current policy says 30. Which observations separate stale retrieval, unsupported generation and bad citation attachment?
-3. Two reviewers disagree about whether an indirect conclusion follows. What do you preserve for adjudication, and what checks stay deterministic regardless of the disagreement?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 2 pass criteria
-
-- [ ] Segment claims and keep scope or qualifiers visible.
-- [ ] Resolve exact source/version/span and distinguish access from approval.
-- [ ] Check real support, not identifier presence or keyword overlap.
-- [ ] Distinguish retrieved-context faithfulness from approved-source groundedness.
-- [ ] Produce the eight-answer exercise, visible unique counts, and two specific defect notes.
-- [ ] Score at least **5 out of 6** and answer all three interview questions.
-
-**Submit:** your source snapshot, annotated ledger, audit script and output, defect notes, and interview answers. For the relevance lesson, retain which user information was required, not just which individual claims happened to be supported.
-
-------------------------------------------------------------------------
+Read the sent text from the trace. The reference saved in the dataset only describes what you expected to see.
 
 ## Quick revision sheet
 
@@ -300,5 +225,6 @@ A. 100% grounded. B. Automatically a failure. C. No material claims evaluated; a
 | Grounded audit | Independent evidence flags and unique failed claim count |
 | Empty ledger | Not a 100% score; assess omission or abstention separately |
 
-**End of Lesson 2 -- Groundedness and Citation Verification.**
+[Open the assignment and quiz](Practice.md#lesson-2)
 
+[Previous](1_Functional_Evaluation_of_LLM_Applications.md) · [Day 7 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Answer_Relevance_and_Completeness.md)

@@ -1,6 +1,10 @@
-# Day 1 • Lesson 6: Python Coding for SDET
+# Coding practice — extra problems
 
-**Level:** Beginner to intermediate · **Study time:** 90–120 minutes  
+[Day 1 guide](README.md) · [Main lesson](6_Python_Coding_for_SDET_Revised.md) · [Workbook](Practice.md#lesson-6)
+
+Try each problem from its title first. Write an example, decide how repeated values should behave, then compare your solution with the worked code.
+
+**Level:** Beginner to intermediate · **Study time:** 90–120 minutes
 **Prerequisite:** Lesson 5 collections. This file is a worked practice guide; the Day 1 assessment has separate questions to solve without these answers.
 
 ## How to approach a coding interview
@@ -168,5 +172,5 @@ The last case tests the tie-break: `(1, 2)` is found before `(0, 3)` because its
 
 Reimplement the five functions without copying. Give each a docstring stating its contract and write at least three tests per function, including one edge case. Then adapt two of them to QA data: count final HTTP status codes and report duplicate test execution IDs. For integer codes, keep them as integers rather than stringify them, and specify whether retries count as separate records.
 
-**Ready for the Day 1 assessment when:** you can implement all five with the stated behavior, answer at least 5/6 knowledge questions, and explain why a hash map makes Two Sum faster on typical inputs. Do not advance to Day 2 until your Day 1 assessment is reviewed.
+**Ready for the Day 1 assessment when:** you can implement all five with the stated behavior, answer at least 5/6 knowledge questions, and explain why a hash map makes Two Sum faster on typical inputs.
 

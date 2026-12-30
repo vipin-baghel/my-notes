@@ -1,4 +1,8 @@
-# Day 1 • SDET Utility Module and Final Assessment
+# Alternative Day 1 assignment
+
+[Day 1 guide](README.md) · [Main assignment](SDET_Practical_Assignment_and_Assessment_Revised.md) · [Workbook](Practice.md#lesson-7)
+
+This assignment has its own input rules and scoring. Use a separate folder so the files from the main auditor exercise stay intact.
 
 **Complete after Lessons 5 and 6.** This is an independent submission, not a walkthrough. No solutions are included. Use Python 3.10+ and aim for clear contracts, small functions, and tests that would catch a false pass.
 

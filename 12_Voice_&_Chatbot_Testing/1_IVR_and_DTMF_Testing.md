@@ -1,22 +1,44 @@
-# Day 12 · Lesson 01 — IVR, DTMF and Voice Routing
+# 1. IVR, keypad input and call routing
 
-**Study block:** 60–75 minutes · **Level:** beginner to intermediate  
+[Previous](../11_LangSmith/5_LangSmith_Evaluations.md) · [Day 12 guide](README.md) · [Practice](Practice.md#lesson-1) · [Next](2_Speech_to_Text_Testing.md)
+
+## A caller pressed 0 and heard “Connecting you.” Did the transfer succeed?
+
+An **interactive voice response (IVR)** system turns keypad or speech input into a route. **DTMF** is the signal associated with a keypad button. Test the signal, the chosen route and the connection as three separate events.
+
+| What you observe | How to interpret it |
+|---|---|
+| The caller pressed 0 but no event reached the menu | Start with the input channel. A missing event cannot establish that the menu chose incorrectly. |
+| The menu received 0 and opened return status | Check the mapping for that menu. This exercise maps 0 to a human agent. |
+| The app requested a transfer but never received a matching connection event | Report a pending or timed-out attempt according to the deadline. The announcement alone cannot confirm a handoff. |
+
+**Try it yourself**
+
+Attempt A times out. Attempt B starts. Then A sends a late acknowledgment. Is B connected?
+
+**Check your reasoning**
+
+No. Match the session and active attempt before changing state. A late acknowledgment for A must never complete B.
+
+### A sample interview answer
+
+> I check that the digit reaches the active menu, triggers exactly one route and produces the required downstream result. I exercise silence, invalid keys, repeated input and interruption. For a handoff I require a matching connection event.
+
+---
+
+## Worked examples
+
+Read each tuple in order like a call log. Before the next event, say which menu or attempt is active. The first replay uses assertions, so a successful run prints nothing.
+
 **Prerequisites:** basic test-case design and deterministic state assertions. Use synthetic events; this lab does not dial a phone number or contact a provider.
-
-### Learning objectives
-
-- Draw a small interactive voice response (IVR) call flow and identify its testable state transitions.
-- Test keypad input (DTMF), silence, unknown input, configurable barge-in, queue transfer and disconnect.
-- Distinguish an offered transfer from an attempted or connected transfer.
-- Build a synthetic replay whose assertions check the route and outcomes, not only wording.
-
-------------------------------------------------------------------------
 
 ### Before you start: read a call receipt like a tester
 
 Open an empty folder and use Python 3.10+ for both examples. The returns desk, order numbers and callback events are fictional. A caller pressing a keypad key is represented by a tuple in Python, not by an actual tone, phone number or voice recording. These labs do not establish carrier compatibility or playback behavior on a real handset.
 
-Imagine someone taps “Check a return” on a screen. You can observe which page the click opens. An IVR menu is similar: a speech intent or key becomes a route choice, but the caller cannot see the intermediate states. You need the transition trace. For example, `transfer_requested` says the flow asked for a queue; `transfer_connected` requires an acknowledgment from that queue. The user-facing wording does not establish either event.
+Imagine someone taps “Check a return” on a screen. You can observe which page the click opens. An IVR menu is similar: a speech intent or key becomes a route choice, but the caller cannot see the intermediate states.
+
+You need the transition trace. For example, `transfer_requested` says the flow asked for a queue; `transfer_connected` requires an acknowledgment from that queue. The user-facing wording does not establish either event.
 
 Take a moment to sketch the stages before reading the code:
 
@@ -28,11 +50,12 @@ Take a moment to sketch the stages before reading the code:
 6. The caller may hang up before any of these steps finish.
 
 A unit test can check deterministic branches quickly. A channel integration test would separately check that the actual carrier or simulator delivers input events and that the caller hears the correct prompt. Do not report the offline unit test as proof of voice quality or accessibility.
-------------------------------------------------------------------------
 
 ## 1. Separate the layers
 
-IVR is the flow that accepts a caller’s input and routes the call. DTMF, or dual-tone multifrequency, is the signal for a keypad input. A speech-capable IVR may accept both speech and key events, but they can have different configuration, retry and barge-in behavior. An IVR route can fail even when speech recognition and the language model work correctly. The opposite is also possible: a correct route may deliver the caller to an assistant that cannot understand the order number.
+IVR is the flow that accepts a caller’s input and routes the call. DTMF, or dual-tone multifrequency, is the signal for a keypad input. A speech-capable IVR may accept both speech and key events, but they can have different configuration, retry and barge-in behavior.
+
+An IVR route can fail even when speech recognition and the language model work correctly. The opposite is also possible: a correct route may deliver the caller to an assistant that cannot understand the order number.
 
 For the fictional returns line, “1” or the recognized intent `RETURN_STATUS` opens the return status flow; “0” or `HUMAN` requests an agent. This exercise separates routing from status lookup, so none of the IVR examples issue a call to a backend returns service. The web-chat equivalent may have buttons for the same destinations but has no DTMF or telephone playback layer.
 
@@ -59,7 +82,13 @@ Product requirements may allow three tries or separate counters for silence and 
 
 ## 3. Verify event ordering, interruption and races
 
-If the caller presses 1 while the prompt is playing, the desired result depends on the configuration. On an interruptible prompt, verify playback stops, one route is selected, and subsequent audio is for that route. On a protected prompt, check whether the input must be ignored or buffered; ask the product owner if this is unspecified. Check speech and DTMF independently. For concurrent valid key and speech outputs, define a tie policy: first **accepted** selection wins, then all further menu inputs for that generation are ignored. Interruption and menu-selection events are distinct; seeing one does not prove the other.
+Press 1 while the menu is playing.
+
+- For an interruptible menu, verify the old prompt stops, one route wins and the next audio belongs to that route.
+- For a protected prompt, follow the product rule for ignoring or buffering input. Flag a missing rule.
+- Test speech and keypad input separately, then together. In this exercise the first accepted selection wins. Ignore later choices for the same menu instance.
+
+Stopping playback and choosing a route need separate checks.
 
 Make traces reproducible: capture session ID, prompt generation, event source, timestamp, selected branch and terminal disposition. A transfer result should refer to the active transfer attempt, so a late callback after hangup cannot announce connection. Use fake monotonic times if timing matters; do not put sleeps into a deterministic replay.
 
@@ -144,7 +173,6 @@ def audit(events, budget_ms):
                 terminal = "connected"
     return terminal or "pending", notes
 
-
 cases = (
     ("boundary", [(100, "request", "A1"), (400, "ack", "A1")]),
     ("late", [(100, "request", "A1"), (401, "ack", "A1")]),
@@ -181,18 +209,19 @@ Change the boundary acknowledgment from 400 to 401. Which state changes? Only th
 
 ### Reproduce an ambiguous report without replaying actual calls
 
-A bug report says “caller pressed 1, then got sent to a person.” Write two competing hypotheses: the key wasn't accepted and the retry fallback offered handoff, or a previous transfer attempt acknowledged after the return route had been selected. Make the expected outcomes observable with stored synthetic events, not by looking for the word “agent” in a transcript. Capture prompt generation, event reason, selected route, and transfer acknowledgment separately. A transcript can say a handoff was offered even though no request or actual connection happened.
-------------------------------------------------------------------------
+A bug report says “caller pressed 1, then got sent to a person.” Write two competing hypotheses: the key wasn't accepted and the retry fallback offered handoff, or a previous transfer attempt acknowledged after the return route had been selected.
+
+Make the expected outcomes observable with stored synthetic events, not by looking for the word “agent” in a transcript. Capture prompt generation, event reason, selected route, and transfer acknowledgment separately. A transcript can say a handoff was offered even though no request or actual connection happened.
 
 ## 6. Guided exercises and solutions
 
-1. **Invalid input followed by valid input.** Add `[("dtmf","9"),("dtmf","1")]`.  
+1. **Invalid input followed by valid input.** Add `[("dtmf","9"),("dtmf","1")]`.
    **Solution:** `("returns", ["reprompt","route_returns"])`; one rejection must not terminate the flow or cause an early transfer.
-2. **Transfer callback responds unavailable.** Use `[("dtmf","0"),("transfer_result","unavailable")]`.  
+2. **Transfer callback responds unavailable.** Use `[("dtmf","0"),("transfer_result","unavailable")]`.
    **Solution:** expect `("fallback", ["transfer_requested","transfer_unavailable"])`; reject any equivalent of “you’re connected.”
-3. **Audio continues after a valid key.** Where should you debug?  
+3. **Audio continues after a valid key.** Where should you debug?
    **Solution:** if the route log is correct, inspect prompt-generation/cancel and playback acknowledgments before blaming speech recognition or routing.
-4. **Unrecognized vs silence.** Both currently share a retry counter; how can you still observe them?  
+4. **Unrecognized vs silence.** Both currently share a retry counter; how can you still observe them?
    **Solution:** retain separate reason labels even if the state transitions share logic; quantify each outcome independently.
 
 ## 7. Interview questions and model answers
@@ -201,50 +230,7 @@ A bug report says “caller pressed 1, then got sent to a person.” Write two c
 - **Would you assert exact prompt wording?** Only if wording itself is a requirement. Usually assert intent, supported content and delivery; exact matching for paraphrasable help prompts creates false failures.
 - **The bot said “transferring.” Is the test done?** No. Verify request/acknowledgment correlation and the final queue result. Keep pending, unavailable and connected distinct.
 
-------------------------------------------------------------------------
-
-## 8. Practical exercise: build a focused routing regression
-
-Create `practice_ivr.py`. Use fixed arrays of synthetic menu events and timestamps. Don't call a vendor or run a real call.
-
-```python
-def observe_call(events, policy):
-    # TODO: validate each event belongs to the active call generation.
-    # TODO: distinguish silence, invalid key, valid speech, valid keypad,
-    # offer, transfer request, acknowledged connection and disconnect.
-    # TODO: bound pending transfer observations and retain ignored callbacks.
-    raise NotImplementedError
-```
-
-**Acceptance:** Include at least ten cases: key and speech equivalent routing, invalid-key recovery, below/at retry limit, concurrent choices, protected vs interruptible prompts, attempt conflict, and hangup during a pending transfer. Include a real red test against an intentionally defective local reducer; then restore the reducer and show it passes. Report transfer offer/request/connected counts separately. The name of the selected route must agree with the independently recorded routing event. **Pass:** 80/100 using coverage 30, independent evidence 30, ordering/deadline behavior 25, clarity and reproducibility 15; no false connected transfer or post-disconnect output.
-
-## 9. Interview assessment
-
-### Multiple-choice questions
-
-**Q1. DTMF represents:** A. Audio text rendering. B. Keypad signaling. C. Queue status. D. A latency percentile.  
-**Q2. An offer was played. What does it prove?** A. Connected call. B. Lookup passed. C. Only that offer playback occurred. D. A queue accepted.  
-**Q3. What catches a retry off-by-one?** A. Cases just below and at the limit. B. One happy path. C. A transcript only. D. One average.  
-**Q4. Which callback may mark a transfer connected?** A. Any acknowledgement. B. Latest text. C. Old callback. D. Valid acknowledgement for the active attempt.  
-**Q5. Why inject times?** A. Test the carrier. B. Reproduce boundary behavior without sleeps. C. Record voices. D. Send actual calls.  
-**Q6. How should protected prompts be tested?** A. Always interrupt. B. Ignore contract. C. Verify documented ignoring/buffering separately for channel input. D. Use only arbitrary time delays.
-
-### Answer key
-
-1. **B.** DTMF transports keypad choices; it is not a speech transcript.
-2. **C.** Offer, attempt, and connection are separate states.
-3. **A.** Exclusive and inclusive limits differ at boundary cases.
-4. **D.** A callback for an old or ended attempt isn't proof of this connection.
-5. **B.** Fixed timing makes the decision reproducible.
-6. **C.** Speech and keypad interruption can differ; observe the actual specified behavior.
-
-### Conceptual interview questions
-
-1. What three tests separate an input transport defect from a wrong branch decision?
-2. How would you prove a transfer connected without trusting the spoken report?
-3. How would you test that same-generation competing choices do not select two routes?
-
-## Quick revision sheet and pass checklist
+## Quick revision sheet
 
 | Concept | Remember |
 |---|---|
@@ -255,10 +241,6 @@ def observe_call(events, policy):
 | Deadline | Inject time and test equality |
 | Disconnect | Terminal state; ignore late callbacks |
 
-- [ ] Complete both local labs and explain the output.
-- [ ] Submit the matrix and one synthetic red-to-green reproduction.
-- [ ] Score at least **5/6** and answer the three open questions.
+[Open the assignment and quiz](Practice.md#lesson-1) · [AWS guide to keypad input and interruption](https://docs.aws.amazon.com/lexv2/latest/dg/contact-center.html)
 
-Primary reference: [AWS: IVR integration and keypad/interrupt concepts](https://docs.aws.amazon.com/lexv2/latest/dg/contact-center.html).
-
-**End of Lesson 1 -- IVR and DTMF.**
+[Previous](../11_LangSmith/5_LangSmith_Evaluations.md) · [Day 12 guide](README.md) · [Practice](Practice.md#lesson-1) · [Next](2_Speech_to_Text_Testing.md)

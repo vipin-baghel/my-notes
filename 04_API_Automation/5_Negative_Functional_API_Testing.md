@@ -1,23 +1,40 @@
-# Day 4 -- REST API Automation for SDET 3 / GenAI Quality Engineer
+# 5. Negative functional API testing
 
-## Lesson 5: Negative Functional API Testing
+[Previous](4_JSON_Schema_Validation.md) · [Day 4 guide](README.md) · [Practice](Practice.md#lesson-5) · [Next](../05_SQL_&_Debugging/1_SQL_Joins_and_Grain.md)
 
-### Learning objectives
+## When is an error response a passing test?
 
-By the end of this lesson, you should be able to:
+A **negative test** checks an input or action the product should reject. Start with a case that works, then change one condition. Assert the documented error and check that no forbidden state change occurred.
 
-- Explain a negative functional test and design a known-good positive control.
-- Choose ordinary input, boundary, lifecycle, and duplicate cases from a written contract.
-- Assert the exact response and independently verify that rejected requests leave state unchanged.
-- Distinguish a documented rejection from a timeout with unknown outcome.
-- Build a small offline test suite and explain how it would catch an ordinary product defect.
+| What you observe | How to interpret it |
+|---|---|
+| Remove the reason from an otherwise valid request | This example expects 400 and REASON_REQUIRED. Verify no return was created. |
+| Move an eligible order from day 30 to day 31 | Expect 422 and ORDER_NOT_ELIGIBLE. All other facts stay unchanged. |
+| Submit a second return for an order with an existing one | Expect 409 and RETURN_ALREADY_EXISTS. Verify that the original is still the only return. |
 
-**Prerequisite:** Day 4 Lessons 1–4; Day 1 Python functions, dictionaries, and exceptions.  
-**Setup:** Python 3.10+. These classroom examples run in memory. No dependencies, web server, API key, credentials, or networking are needed.
+**Try it yourself**
+
+The service returns the right 400 error but creates a return anyway. Did the negative test pass?
+
+**Check your reasoning**
+
+No. The error contract passed but the state check failed. Compare the relevant records before and after the operation. A permitted audit record is a separate effect.
+
+### A sample interview answer
+
+> I change one field or precondition at a time. I verify status, stable error code and the state that must remain unchanged. I include a valid control so I can distinguish correct rejection from a service that rejects everything.
+
+---
+
+## Worked examples
+
+The example status codes are product decisions. Read the table first and predict the error for each variation. A client timeout has no confirmed rejection status.
+
+**Prerequisites** — Day 4 Lessons 1–4; Day 1 Python functions, dictionaries, and exceptions.
+
+**Setup** — Python 3.10+. These classroom examples run in memory. No dependencies, web server, API key, credentials, or networking are needed.
 
 Use an empty practice folder. Save the Python examples to the names shown. Do not paste terminal output or headings into a Python file.
-
-------------------------------------------------------------------------
 
 ## 1. A negative test should pass when rejection is correct
 
@@ -38,8 +55,6 @@ Start with the control, then change one meaningful fact. If a missing-reason cas
 
 The strings and status choices above are fictional. In HTTP a `409` indicates a conflict with current resource state; `422` can indicate that instructions cannot be processed despite understood request content. Use provider-documented error contracts and stable application codes; don't impose this training matrix on unrelated APIs. [RFC 9110: Client Error 4xx](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5)
 
-------------------------------------------------------------------------
-
 ## 2. See the change at the boundary
 
 A **boundary** is where permitted behavior changes. Our fixture says the standard return window is zero through 30 calendar days inclusive. Day 30 is inside; day 31 is outside. Day 29 is a nearby interior control, and day 0 checks the inclusive lower bound. This example receives an already validated integer age; converting customer dates or parsing a request would need separate tests.
@@ -49,7 +64,6 @@ Save as `01_window.py`.
 ```python
 def in_window(age_days):
     return 0 <= age_days <= 30
-
 
 for day, expected in [(0, True), (29, True), (30, True), (31, False)]:
     actual = in_window(day)
@@ -74,13 +88,13 @@ day 31: ineligible
 
 **Pause and predict:** If day 31 remains rejected after that mistake, why isn't it enough? Because the mistake changes only what happens at day 30. The tests on the two sides carry different evidence.
 
-------------------------------------------------------------------------
-
 ## 3. Check what the system recorded, not only what it said
 
 The HTTP-style reply is what the caller was told. Independent readback is evidence of what the service recorded. A conflict response could be correct on the surface and still overwrite an accepted reason. An error envelope and an unchanged count would miss that defect. Compare the relevant record identity and values as well.
 
-A **snapshot** is a copy of the state you intend to compare. The fake's values are immutable tuples of strings, so a copied dictionary is sufficient. A more complicated mutable nested record needs an independently captured representation. A real service may use a documented read API or reconciliation result rather than exposing its internals. Use only the sanctioned QA fixtures and observation paths. An immediate empty display does not establish a final outcome in a system that updates asynchronously.
+A **snapshot** is the state you saved for comparison. A shallow copy works here because the dictionary contains immutable tuples of strings. If the values were mutable, changing them might also change your saved evidence.
+
+For a service test, use a supported read API or a reconciliation record. If updates are delayed, check the documented completion point before concluding that a rejected request left the state unchanged.
 
 ### Worked lab: reason, boundary, lifecycle, lookup, and duplicate
 
@@ -89,12 +103,10 @@ Save as `02_negative_returns.py`.
 ```python
 from dataclasses import dataclass
 
-
 @dataclass(frozen=True)
 class Order:
     state: str
     age_days: int
-
 
 class ReturnsService:
     def __init__(self):
@@ -128,7 +140,6 @@ class ReturnsService:
         record_id = f"RET-{len(self._returns) + 1:03}"
         self._returns[order_id] = (record_id, reason)
         return 201, {"return_id": record_id, "order_id": order_id}
-
 
 CASES = [
     ("missing-reason", "ORD-030", {}, 400, "REASON_REQUIRED"),
@@ -190,8 +201,6 @@ duplicate: 409 RETURN_ALREADY_EXISTS; original unchanged
 
 Add a thought experiment, not a change to the production-style fixture: the duplicate returns the expected error and keeps one row, but the second reason replaces the first. Which assertions detect it? Only a check of the accepted record's state, not a status-only or count-only test. Explain why the `saved` comparison detects it even if the status, JSON code, and return ID remain identical.
 
-------------------------------------------------------------------------
-
 ## 4. A timeout is not a business rejection
 
 A **documented rejection** returns an observed response such as `409 RETURN_ALREADY_EXISTS`. A **client timeout** means the client did not get a response in time; it does not, on its own, establish whether the operation committed. The same client symptom can arise when nothing was recorded and when the service recorded success but the response did not arrive. Do not infer approval or rejection from that symptom.
@@ -207,112 +216,14 @@ To test fault handling offline, use labelled fixtures with both possible states 
 
 ### Guided exercises with solutions
 
-1. **Missing reason also uses a missing order.**  
+1. **Missing reason also uses a missing order.**
    **Solution:** Fix the input to use the known-good order and omit only the reason. Reserve multi-fault cases for documented precedence.
-2. **Day 31 is refused; is the deadline covered?**  
+2. **Day 31 is refused; is the deadline covered?**
    **Solution:** Not yet. Add day 30 for inclusivity and day 29 as an interior comparison. Exercise day 0 separately.
-3. **Correct `409` and unchanged count, different reason.**  
+3. **Correct `409` and unchanged count, different reason.**
    **Solution:** Functional state verification fails. Compare the original stored values, not merely count or returned code.
-4. **The response is absent and the record view is unsettled.**  
+4. **The response is absent and the record view is unsettled.**
    **Solution:** Mark the outcome unknown. A client timeout is neither proof of rejection nor proof of a recorded action.
-
-------------------------------------------------------------------------
-
-## 5. Practical assignment: a fictional pickup booking
-
-Build a separate in-memory pickup fake. Day 0 through day 7 is allowed, inclusive, with state `ready`. The only accepted time slots are `morning` and `afternoon`. Derive your tests from the acceptance criteria rather than copying the return code unchanged.
-
-### Starter template
-
-Save as `03_practice_pickup.py`.
-
-```python
-ORDERS = {
-    "PK-007": ("ready", 7),
-    "PK-008": ("ready", 8),
-    "PK-CAN": ("cancelled", 3),
-}
-SLOTS = {"morning", "afternoon"}
-
-
-class PickupService:
-    def __init__(self):
-        self._bookings = {}
-
-    def snapshot(self):
-        # TODO: Return a comparison-safe snapshot of the synthetic records.
-        raise NotImplementedError
-
-    def book(self, order_id, payload):
-        # TODO: Return status and body for the contract branches.
-        # TODO: Record an ID and slot only on success.
-        raise NotImplementedError
-
-
-def run_suite():
-    # TODO: Isolate ordinary cases and construct a duplicate scenario.
-    # TODO: Assert each response and verify post-request state.
-    raise NotImplementedError
-
-
-if __name__ == "__main__":
-    print("Starter loaded: implement the TODOs and call run_suite().")
-```
-
-The untouched starter prints exactly that one line. When you have implemented the TODOs, replace the print with a call to `run_suite()`.
-
-### Acceptance criteria
-
-- A ready day-7 fixture and valid slot produce `201` and one booking with a matching order ID.
-- Missing/null slot yields `400 SLOT_REQUIRED`; wrong type and disallowed slot value yield `422 SLOT_INVALID`.
-- Day 8 or cancelled with a valid slot yields `422 PICKUP_NOT_ELIGIBLE`.
-- A known absent record with valid slot yields `404 ORDER_NOT_FOUND`.
-- An ordinary second booking on the same accepted record yields `409 PICKUP_ALREADY_EXISTS`. The original ID and slot remain intact.
-- Every refusal asserts the exact error envelope and unchanged state. Describe one separate timeout case whose result would remain unknown until reconciliation.
-
-------------------------------------------------------------------------
-
-## 6. Interview assessment
-
-### Multiple-choice questions
-
-1. What isolates the missing-reason branch?  
-   A. Use an absent order. B. Omit reason from the known-good case. C. Accept any `4xx`. D. Restore reason after the check.
-2. What checks inclusivity?  
-   A. Day 30 accepted and day 31 denied. B. Day 31 denied twice. C. Day 29 and 30 both denied. D. A count-only result.
-3. Correct `409` with changed stored reason should be graded how?  
-   A. Pass because the status matches. B. Pass because there is only one record. C. Fail the state check. D. Not a relevant test.
-4. A client times out and no reliable readback is available. What can you report?  
-   A. No write occurred. B. A write succeeded. C. The outcome remains unknown. D. The service returned `409`.
-5. Why create a clean fake for each single-step row?  
-   A. Avoid contamination and ordering dependencies. B. Simulate credentials. C. Avoid evidence collection. D. Reuse the prior rejection.
-6. Why check `ORDER_NOT_ELIGIBLE` as well as `422`?  
-   A. `422` can be returned for another rule. B. It proves success. C. It detects response time. D. It replaces the positive control.
-
-### Explained answer key
-
-1. **B.** Keep the intended order and change one input. An absent record could trigger another rule.
-2. **A.** These adjacent cases confirm which side includes day 30.
-3. **C.** The service must preserve accepted state even if it presents the correct error.
-4. **C.** No completed response does not establish commit state.
-5. **A.** Test state is explicit. A multi-step scenario can still set up its own record.
-6. **A.** The stable code points to the intended domain rule more specifically than a status class.
-
-### Open interview questions
-
-1. Describe how you derive a small negative matrix from a written API contract and choose a reliable positive control.
-2. What evidence would you use to prove a duplicate rejection preserved the original business state? Explain why status and count alone can both be misleading.
-3. If a write operation times out, what can you tell a customer-facing system immediately, and which additional observation could change that conclusion?
-
-------------------------------------------------------------------------
-
-## 7. Lesson 5 pass checklist
-
-- [ ] I can explain why a refused request can make a negative test pass.
-- [ ] I ran both examples and reproduced every expected output row.
-- [ ] My pickup assignment verifies outcomes and unchanged state without depending on check order.
-- [ ] I distinguish malformed input, domain refusal and unknown commit status.
-- [ ] I answered at least five MCQs and can reason through all three open questions.
 
 ## Quick revision sheet
 
@@ -324,4 +235,8 @@ The untouched starter prints exactly that one line. When you have implemented th
 | Duplicate state | Don't overwrite accepted data | Original ID, values and unchanged count |
 | Test independence | No hidden previous setup | Fresh rows and self-contained scenarios |
 | Response timeout | Unknown until independently verified | Authoritative reconciled outcome |
+
+[Open the assignment and quiz](Practice.md#lesson-5)
+
+[Previous](4_JSON_Schema_Validation.md) · [Day 4 guide](README.md) · [Practice](Practice.md#lesson-5) · [Next](../05_SQL_&_Debugging/1_SQL_Joins_and_Grain.md)
 

@@ -1,37 +1,72 @@
-# Day 1 -- Lesson 2: Python Functions, Closures & Decorators for SDET
+# 2. Functions, closures and decorators
 
-**Target role:** SDET 3 -- GenAI Quality Engineer\
-**Level:** Beginner to Intermediate\
-**Suggested study time:** 2--3 hours
+[Previous](1_Python_OOP_for_SDET.md) · [Day 1 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Python_Iterators_and_Generators_for_SDET.md)
 
-## 1. Learning objectives
+## How can you log every test call without copying the same lines into every test?
 
-By the end of this lesson, you should be able to:
+A **function** packages reusable behavior. Python lets you pass a function into another function. A **decorator** uses that ability to add behavior around a call. A **closure** is how the new function can remember which original function to call.
 
-1.  Understand Python functions and first-class functions.
-2.  Work with positional and keyword arguments.
-3.  Understand `*args` and `**kwargs`.
-4.  Create nested functions and closures.
-5.  Understand decorators and the `@` syntax.
-6.  Use `functools.wraps`.
-7.  Build decorators for logging, execution-time measurement, retries,
-    and test reporting.
-8.  Understand `@property`, getters, and setters.
-9.  Apply these concepts to real SDET scenarios.
+| What you observe | How to interpret it |
+|---|---|
+| `check` | The function itself. You can pass it to a logger. |
+| `check(200)` | Run the function now and use its result. |
+| `logged = log_call(check)` | Create a wrapper. Calling `logged(200)` runs the extra logging and forwards 200 to the original check. |
 
-These concepts are useful in Python automation frameworks, PyTest
-fixtures, logging, test reporting, retries, and reusable test utilities.
+**Try it yourself**
 
-------------------------------------------------------------------------
+The wrapper prints PASS, but the test receives `None`. What would you inspect?
 
-# Part 1: Python Functions
+**Check your reasoning**
+
+Look for `return func(*args, **kwargs)` or an equivalent return statement. Calling the original function without returning its result loses the value the test needs.
+
+### A sample interview answer
+
+> I use a wrapper for behavior shared across tests, such as timing. I forward arguments, return the original result, keep exceptions visible and use functools.wraps to preserve the function name and metadata. I test both a successful call and one that raises.
+
+---
+
+## 1. Trace one decorated call
+
+Save as `one_call.py` and run `python one_call.py`.
+
+```python
+from functools import wraps
+
+def log_call(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        print("Calling", func.__name__)
+        return func(*args, **kwargs)
+    return wrapper
+
+def check(status):
+    return status == 200
+
+logged = log_call(check)
+assert logged(200) is True
+assert logged(status=404) is False
+```
+
+Expected output
+
+```text
+Calling check
+Calling check
+```
+
+The assignment to `logged` builds the wrapper once. Each assertion runs it. The second assertion passes because the checker correctly rejects 404. Putting `@log_call` above the definition of `check` would rebind the name `check` to the wrapper.
+
+## Worked examples
+
+Study in three passes. First follow arguments and return values. Next trace the closure and wrapper. Finally try logging, timing and retries. A retry is appropriate only when the failure is transient and repeating the operation is safe.
 
 ## 2. What is a function?
 
 A function is a reusable block of code designed to perform a particular
 task. Define it once and call it whenever needed.
 
-``` python
+```python
 def greet():
     print("Hello, Tester!")
 
@@ -40,13 +75,13 @@ greet()
 
 Output:
 
-``` text
+```text
 Hello, Tester!
 ```
 
 ### Function with parameters
 
-``` python
+```python
 def greet(name):
     print(f"Hello, {name}!")
 
@@ -58,7 +93,7 @@ greet("Vipin")
 
 ### Function with a return value
 
-``` python
+```python
 def add(a, b):
     return a + b
 
@@ -68,21 +103,15 @@ print(result)  # 30
 
 ### `print()` versus `return`
 
-  -----------------------------------------------------------------------
-  `print()`                           `return`
-  ----------------------------------- -----------------------------------
-  Displays output on the screen       Sends a value back to the caller
-
-  Mainly used to display information  Used to reuse results
-
-  Does not automatically provide a    Can be assigned to a variable
-  result to the caller                
-  -----------------------------------------------------------------------
+| `print(value)` | `return value` |
+|---|---|
+| Displays text. The call returns `None`. | Ends the call and gives the value to the caller. |
+| Useful for a demonstration. | Useful for an assertion or another function. |
 
 For automation frameworks, prefer `return` when creating reusable
 functions.
 
-``` python
+```python
 def get_status_code():
     return 200
 
@@ -96,7 +125,7 @@ assert status == 200
 
 Arguments are assigned based on their position.
 
-``` python
+```python
 def login(username, password):
     print("Username:", username)
     print("Password:", password)
@@ -108,7 +137,7 @@ login("admin", "admin123")
 
 Arguments are passed using parameter names.
 
-``` python
+```python
 def login(username, password):
     print("Username:", username)
     print("Password:", password)
@@ -118,7 +147,7 @@ login(password="admin123", username="admin")
 
 ### Default arguments
 
-``` python
+```python
 def make_request(url, method="GET", timeout=10):
     print(url, method, timeout)
 
@@ -128,7 +157,7 @@ make_request("/users", "POST", 30)
 
 Output:
 
-``` text
+```text
 /users GET 10
 /users POST 30
 ```
@@ -139,7 +168,7 @@ Avoid using lists or dictionaries directly as default arguments.
 
 Incorrect:
 
-``` python
+```python
 def add_result(value, results=[]):
     results.append(value)
     return results
@@ -152,7 +181,7 @@ The same list is reused across calls.
 
 Correct:
 
-``` python
+```python
 def add_result(value, results=None):
     if results is None:
         results = []
@@ -164,16 +193,14 @@ print(add_result(10))
 print(add_result(20))
 ```
 
-------------------------------------------------------------------------
-
-# Part 2: `*args` and `**kwargs`
+## Part 2: `*args` and `**kwargs`
 
 ## 4. What is `*args`?
 
 `*args` allows a function to accept any number of positional arguments.
 Python collects them into a **tuple**.
 
-``` python
+```python
 def calculate_total(*numbers):
     print(numbers)
     print(type(numbers))
@@ -183,14 +210,14 @@ calculate_total(10, 20, 30, 40)
 
 Output:
 
-``` text
+```text
 (10, 20, 30, 40)
 <class 'tuple'>
 ```
 
 Example:
 
-``` python
+```python
 def calculate_total(*numbers):
     return sum(numbers)
 
@@ -200,7 +227,7 @@ print(calculate_total(10, 20, 30, 40))  # 100
 
 ### SDET example: validating acceptable status codes
 
-``` python
+```python
 def validate_status(actual_status, *expected_statuses):
     assert actual_status in expected_statuses, (
         f"Expected one of {expected_statuses}, got {actual_status}"
@@ -217,7 +244,7 @@ additional positional arguments.
 `**kwargs` allows a function to accept any number of keyword arguments.
 Python collects them into a **dictionary**.
 
-``` python
+```python
 def create_config(**kwargs):
     print(kwargs)
     print(type(kwargs))
@@ -231,7 +258,7 @@ create_config(
 
 ### SDET example: flexible API request options
 
-``` python
+```python
 def api_request(endpoint, **request_options):
     print("Endpoint:", endpoint)
     print("Request options:", request_options)
@@ -246,7 +273,7 @@ api_request(
 
 ## 6. Using both `*args` and `**kwargs`
 
-``` python
+```python
 def execute_test(test_name, *steps, **metadata):
     print("Test:", test_name)
 
@@ -254,7 +281,6 @@ def execute_test(test_name, *steps, **metadata):
         print("Step:", step)
 
     print("Metadata:", metadata)
-
 
 execute_test(
     "test_login",
@@ -269,18 +295,16 @@ execute_test(
 
 Remember:
 
-  Feature     `*args`                         `**kwargs`
-  ----------- ------------------------------- ----------------------------
-  Purpose     Variable positional arguments   Variable keyword arguments
-  Data type   Tuple                           Dictionary
-  Example     `func(10, 20)`                  `func(name="Vipin")`
+| Feature | `*args` | `**kwargs` |
+|---|---|---|
+| Purpose | Variable positional arguments | Variable keyword arguments |
+| Data type | Tuple | Dictionary |
+| Example | `func(10, 20)` | `func(name="Vipin")` |
 
 `args` and `kwargs` are conventional names. The important parts are `*`
 and `**`.
 
-------------------------------------------------------------------------
-
-# Part 3: First-Class Functions
+## Part 3: First-Class Functions
 
 ## 7. What are first-class functions?
 
@@ -293,7 +317,7 @@ Python treats functions as first-class objects. A function can be:
 
 ### Assigning a function to a variable
 
-``` python
+```python
 def greet():
     return "Hello!"
 
@@ -306,7 +330,7 @@ function itself, rather than executing it.
 
 ### Passing a function as an argument
 
-``` python
+```python
 def add(a, b):
     return a + b
 
@@ -323,15 +347,13 @@ print(execute_operation(multiply, 10, 20))  # 200
 `execute_operation()` accepts another function as an argument. This
 concept is the foundation of decorators.
 
-------------------------------------------------------------------------
-
-# Part 4: Nested Functions and Closures
+## Part 4: Nested Functions and Closures
 
 ## 8. What is a nested function?
 
 A nested function is a function defined inside another function.
 
-``` python
+```python
 def outer():
     print("Outer function")
 
@@ -349,7 +371,7 @@ A closure is created when an inner function remembers variables from its
 enclosing function, even after the outer function has finished
 executing.
 
-``` python
+```python
 def outer():
     message = "Hello from outer function"
 
@@ -358,14 +380,13 @@ def outer():
 
     return inner
 
-
 my_function = outer()
 my_function()
 ```
 
 Output:
 
-``` text
+```text
 Hello from outer function
 ```
 
@@ -379,15 +400,14 @@ Execution:
 
 That retained access is the closure.
 
-## 10. Practical closure: multiplier
+## 10. Build a closure for a multiplier
 
-``` python
+```python
 def make_multiplier(factor):
     def multiply(number):
         return number * factor
 
     return multiply
-
 
 double = make_multiplier(2)
 triple = make_multiplier(3)
@@ -398,13 +418,12 @@ print(triple(10))  # 30
 
 ### SDET example: configurable validation
 
-``` python
+```python
 def minimum_length_validator(minimum):
     def validate(value):
         return len(value) >= minimum
 
     return validate
-
 
 validate_username = minimum_length_validator(5)
 
@@ -417,7 +436,7 @@ print(validate_username("QA"))    # False
 `nonlocal` allows an inner function to modify a variable belonging to
 its enclosing function.
 
-``` python
+```python
 def counter():
     count = 0
 
@@ -427,7 +446,6 @@ def counter():
         return count
 
     return increment
-
 
 my_counter = counter()
 
@@ -439,9 +457,7 @@ print(my_counter())  # 3
 Without `nonlocal`, assigning to `count` inside `increment()` would make
 it a local variable.
 
-------------------------------------------------------------------------
-
-# Part 5: Python Decorators
+## Part 5: Python Decorators
 
 ## 12. What is a decorator?
 
@@ -465,7 +481,7 @@ Common applications:
 
 First, a normal function:
 
-``` python
+```python
 def test_login():
     print("Executing login test")
 
@@ -474,7 +490,7 @@ test_login()
 
 ### Step 1: create a decorator
 
-``` python
+```python
 def my_decorator(func):
     def wrapper():
         print("Before function execution")
@@ -486,7 +502,7 @@ def my_decorator(func):
 
 ### Step 2: apply it manually
 
-``` python
+```python
 def test_login():
     print("Executing login test")
 
@@ -496,7 +512,7 @@ test_login()
 
 Output:
 
-``` text
+```text
 Before function execution
 Executing login test
 After function execution
@@ -516,7 +532,7 @@ Execution flow:
 
 Python provides shorter syntax for applying decorators.
 
-``` python
+```python
 @my_decorator
 def test_login():
     print("Executing login test")
@@ -526,7 +542,7 @@ test_login()
 
 This is equivalent to:
 
-``` python
+```python
 def test_login():
     print("Executing login test")
 
@@ -537,9 +553,7 @@ The `@` symbol is decorator syntax. The decorator is applied when the
 function is defined, replacing the function name with the callable
 returned by the decorator.
 
-------------------------------------------------------------------------
-
-# Part 6: Decorators with Function Arguments
+## Part 6: Decorators with Function Arguments
 
 ## 15. Why use `*args` and `**kwargs` in decorators?
 
@@ -549,7 +563,7 @@ parameters.
 
 Incorrect for a parameterized function:
 
-``` python
+```python
 def my_decorator(func):
     def wrapper():
         print("Before execution")
@@ -561,7 +575,7 @@ def my_decorator(func):
 
 ### Correct implementation
 
-``` python
+```python
 def my_decorator(func):
     def wrapper(*args, **kwargs):
         print("Before execution")
@@ -573,18 +587,16 @@ def my_decorator(func):
 
     return wrapper
 
-
 @my_decorator
 def add(a, b):
     return a + b
-
 
 print(add(10, 20))
 ```
 
 Output:
 
-``` text
+```text
 Before execution
 After execution
 30
@@ -598,9 +610,7 @@ After execution
 A reusable decorator should generally support arbitrary arguments and
 return values.
 
-------------------------------------------------------------------------
-
-# Part 7: `functools.wraps`
+## Part 7: `functools.wraps`
 
 ## 16. What is `functools.wraps`?
 
@@ -609,19 +619,17 @@ metadata such as its function name and docstring.
 
 Without `wraps`:
 
-``` python
+```python
 def my_decorator(func):
     def wrapper(*args, **kwargs):
         return func(*args, **kwargs)
 
     return wrapper
 
-
 @my_decorator
 def test_login():
     """Login test case"""
     pass
-
 
 print(test_login.__name__)  # wrapper
 print(test_login.__doc__)   # None
@@ -632,9 +640,8 @@ documentation are useful for reporting and debugging.
 
 ### Solution: use `@wraps`
 
-``` python
+```python
 from functools import wraps
-
 
 def my_decorator(func):
     @wraps(func)
@@ -643,12 +650,10 @@ def my_decorator(func):
 
     return wrapper
 
-
 @my_decorator
 def test_login():
     """Login test case"""
     pass
-
 
 print(test_login.__name__)  # test_login
 print(test_login.__doc__)   # Login test case
@@ -660,17 +665,14 @@ original function's name, docstring, and other attributes.
 
 Use `@wraps(func)` in custom decorators.
 
-------------------------------------------------------------------------
-
-# Part 8: Practical Decorators for SDET
+## Part 8: Practical Decorators for SDET
 
 ## 17. Logging decorator
 
 A logging decorator can record when a test starts, passes, or fails.
 
-``` python
+```python
 from functools import wraps
-
 
 def log_execution(func):
     @wraps(func)
@@ -691,20 +693,18 @@ def log_execution(func):
 
     return wrapper
 
-
 @log_execution
 def test_api_status():
     status_code = 200
     assert status_code == 200
     return status_code
 
-
 test_api_status()
 ```
 
 Output:
 
-``` text
+```text
 [START] test_api_status
 [PASS] test_api_status
 [END] test_api_status
@@ -715,10 +715,9 @@ hide it.
 
 ## 18. Execution-time decorator
 
-``` python
+```python
 from functools import wraps
 from time import perf_counter
-
 
 def measure_time(func):
     @wraps(func)
@@ -739,12 +738,10 @@ def measure_time(func):
 
     return wrapper
 
-
 @measure_time
 def sample_test():
     total = sum(range(1000000))
     return total
-
 
 sample_test()
 ```
@@ -760,10 +757,9 @@ request execution, or data-processing functions.
 A retry decorator can be useful when dealing with transient failures,
 such as temporary network timeouts.
 
-``` python
+```python
 from functools import wraps
 from time import sleep
-
 
 def retry(attempts=3, delay=1):
     if attempts < 1:
@@ -789,12 +785,10 @@ def retry(attempts=3, delay=1):
 
     return decorator
 
-
 @retry(attempts=3, delay=2)
 def call_api():
     print("Calling API")
     raise TimeoutError("API timeout")
-
 
 # Uncomment to execute:
 # call_api()
@@ -821,15 +815,12 @@ Retries should be:
 For example, retrying a read-only GET request may be reasonable. Blindly
 retrying a payment POST request could create duplicate transactions.
 
-------------------------------------------------------------------------
-
-# Part 9: Decorators with Parameters
+## Part 9: Decorators with Parameters
 
 ## 20. Understanding three nested functions
 
-``` python
+```python
 from functools import wraps
-
 
 def tag_test(category):
     def decorator(func):
@@ -842,29 +833,27 @@ def tag_test(category):
 
     return decorator
 
-
 @tag_test("API")
 def test_create_user():
     print("Creating user")
-
 
 test_create_user()
 ```
 
 Output:
 
-``` text
+```text
 Test category: API
 Creating user
 ```
 
 There are three functions:
 
-  Function        Responsibility
-  --------------- --------------------------------------------------
-  `tag_test()`    Accepts decorator configuration
-  `decorator()`   Accepts the original function
-  `wrapper()`     Executes additional behavior around the function
+| Function | Responsibility |
+|---|---|
+| `tag_test()` | Accepts decorator configuration |
+| `decorator()` | Accepts the original function |
+| `wrapper()` | Executes additional behavior around the function |
 
 This is called a **decorator factory**.
 
@@ -876,9 +865,7 @@ Execution flow:
 4.  It returns `wrapper`.
 5.  Calling `test_create_user()` executes the wrapper.
 
-------------------------------------------------------------------------
-
-# Part 10: `@property`, Getters and Setters
+## Part 10: `@property`, Getters and Setters
 
 ## 21. What is `@property`?
 
@@ -887,7 +874,7 @@ when we want to control how an object's data is accessed or modified.
 
 ### Without property
 
-``` python
+```python
 class TestConfig:
     def __init__(self, timeout):
         self._timeout = timeout
@@ -895,14 +882,13 @@ class TestConfig:
     def get_timeout(self):
         return self._timeout
 
-
 config = TestConfig(10)
 print(config.get_timeout())
 ```
 
 ### With property
 
-``` python
+```python
 class TestConfig:
     def __init__(self, timeout):
         self._timeout = timeout
@@ -911,20 +897,19 @@ class TestConfig:
     def timeout(self):
         return self._timeout
 
-
 config = TestConfig(10)
 print(config.timeout)
 ```
 
 Access it without parentheses:
 
-``` python
+```python
 config.timeout
 ```
 
 Instead of:
 
-``` python
+```python
 config.timeout()
 ```
 
@@ -932,7 +917,7 @@ config.timeout()
 
 A setter allows us to control and validate a value when it is assigned.
 
-``` python
+```python
 class TestConfig:
     def __init__(self, timeout):
         self.timeout = timeout
@@ -951,7 +936,6 @@ class TestConfig:
 
         self._timeout = value
 
-
 config = TestConfig(10)
 print(config.timeout)
 
@@ -961,7 +945,7 @@ print(config.timeout)
 
 Output:
 
-``` text
+```text
 10
 30
 ```
@@ -981,13 +965,11 @@ An automation framework configuration object may store:
 Properties and setters can validate configuration values before tests
 execute.
 
-------------------------------------------------------------------------
-
-# Part 11: Combining Decorators
+## Part 11: Combining Decorators
 
 ## 23. Multiple decorators on one function
 
-``` python
+```python
 @log_execution
 @measure_time
 def run_test():
@@ -996,7 +978,7 @@ def run_test():
 
 This is equivalent to:
 
-``` python
+```python
 run_test = log_execution(
     measure_time(run_test)
 )
@@ -1013,9 +995,7 @@ Execution order:
 
 Decorator order can change behavior.
 
-------------------------------------------------------------------------
-
-# Part 12: Practical SDET Assignment
+## Part 12: Practical SDET Assignment
 
 ## 24. Build a reusable decorator module
 
@@ -1025,10 +1005,9 @@ Implement `log_execution` and `measure_time`.
 
 Starter code:
 
-``` python
+```python
 from functools import wraps
 from time import perf_counter
-
 
 def log_execution(func):
     @wraps(func)
@@ -1049,7 +1028,6 @@ def log_execution(func):
 
     return wrapper
 
-
 def measure_time(func):
     @wraps(func)
     def wrapper(*args, **kwargs):
@@ -1067,9 +1045,8 @@ def measure_time(func):
 
 Create another file named `test_decorators_usage.py`.
 
-``` python
+```python
 from test_decorators import log_execution, measure_time
-
 
 @log_execution
 @measure_time
@@ -1077,14 +1054,12 @@ def test_user_api():
     response_status = 200
     assert response_status == 200
 
-
 def test_return_value():
     @measure_time
     def calculate():
         return 42
 
     assert calculate() == 42
-
 
 def test_function_name():
     @log_execution
@@ -1096,7 +1071,7 @@ def test_function_name():
 
 Run the tests:
 
-``` bash
+```bash
 pytest -v -s test_decorators_usage.py
 ```
 
@@ -1110,9 +1085,7 @@ The `-s` option displays print statements in the terminal.
 4.  Write a test to verify that return values are preserved.
 5.  Explain why `functools.wraps` is useful in a testing framework.
 
-------------------------------------------------------------------------
-
-# Part 13: Interview Questions
+## Part 13: Interview Questions
 
 ## 25. Frequently asked questions
 
@@ -1170,340 +1143,24 @@ Yes. A decorator can modify the result before returning it, although a
 general-purpose logging or timing decorator should usually preserve the
 original return value.
 
-------------------------------------------------------------------------
-
-# Part 14: Knowledge Check
-
-Answer these questions before checking the answer key.
-
-1.  What does `*args` collect?
-2.  What does `**kwargs` collect?
-3.  What is a closure?
-4.  What is the purpose of `functools.wraps`?
-5.  What syntax applies a decorator?
-6.  Which decorator controls attribute access?
-7.  What type of exceptions should a retry decorator ideally catch?
-8.  What should a reusable wrapper preserve?
-
-### Answer key
-
-1.  `*args` collects additional positional arguments into a tuple.
-2.  `**kwargs` collects additional keyword arguments into a dictionary.
-3.  A closure retains access to variables from its enclosing scope.
-4.  `wraps` preserves metadata such as the original function name and
-    docstring.
-5.  The `@decorator` syntax.
-6.  `@property`.
-7.  Selected transient exceptions, such as timeouts or temporary
-    connection failures.
-8.  Arguments, return values, and useful function metadata.
-
-------------------------------------------------------------------------
-
-# Part 15: Knowledge Check Quiz
-
-### Question 1: What does `*args` collect?
-
--   A. Dictionary
--   **B. Tuple**
--   C. List
--   D. Set
-
-### Question 2: What does `**kwargs` collect?
-
--   A. Tuple
--   B. List
--   **C. Dictionary**
--   D. Set
-
-### Question 3: What is a closure?
-
--   A. A class method
--   **B. An inner function retaining enclosing-scope values**
--   C. A loop
--   D. An exception
-
-### Question 4: What is the purpose of `functools.wraps`?
-
--   A. Retry functions
--   **B. Preserve function metadata**
--   C. Create classes
--   D. Handle exceptions
-
-### Question 5: Which syntax applies a decorator?
-
--   A. `#decorator`
--   B. `$decorator`
--   **C. `@decorator`**
--   D. `&decorator`
-
-### Question 6: Which decorator controls attribute access?
-
--   A. `@staticmethod`
--   **B. `@property`**
--   C. `@classmethod`
--   D. `@wraps`
-
-### Question 7: What should a retry decorator ideally catch?
-
--   A. Every exception
--   **B. Only selected transient exceptions**
--   C. Syntax errors
--   D. All assertion failures
-
-### Question 8: What should a reusable wrapper preserve?
-
--   A. Only the function name
--   B. Only printed output
--   **C. Arguments and return value**
--   D. Only global variables
-
-------------------------------------------------------------------------
-
-# Part 16: Final Practical Assessment
-
-## 26. Coding tasks
-
-Complete these five problems independently.
-
-### Task 1: Closure
-
-Implement `make_multiplier(factor)`. It should return a function that
-multiplies a supplied number by `factor`.
-
-``` python
-double = make_multiplier(2)
-print(double(10))  # 20
-```
-
-### Task 2: Logging decorator
-
-Implement:
-
-``` python
-@log_execution
-def test_login():
-    return "PASS"
-```
-
-Requirements:
-
--   Print the function name.
--   Print start and finish messages.
--   Return the original result.
--   Re-raise exceptions.
--   Use `functools.wraps`.
-
-### Task 3: Retry decorator
-
-Implement:
-
-``` python
-@retry(attempts=3)
-def call_api():
-    ...
-```
-
-Requirements:
-
--   Retry only `TimeoutError`.
--   Stop after three attempts.
--   Re-raise the final exception.
-
-### Task 4: Property validation
-
-Create a `TestConfig` class.
-
-Requirements:
-
--   Have a `timeout` property.
--   Accept only positive numbers.
--   Raise `TypeError` for invalid data types.
--   Raise `ValueError` for zero or negative values.
-
-### Task 5: PyTest validation
-
-Write three PyTest test cases to verify:
-
--   Decorated function returns the correct value.
--   Original function name is preserved.
--   Exceptions are not swallowed.
-
-### Completed solution
-
-``` python
-from functools import wraps
-
-import pytest
-
-
-def make_multiplier(factor):
-    def multiply(number):
-        return number * factor
-
-    return multiply
-
-
-def log_execution(func):
-    @wraps(func)
-    def wrapper(*args, **kwargs):
-        print(f"[START] {func.__name__}")
-
-        try:
-            result = func(*args, **kwargs)
-            print(f"[PASS] {func.__name__}")
-            return result
-
-        except Exception as error:
-            print(f"[FAIL] {func.__name__}: {error}")
-            raise
-
-        finally:
-            print(f"[END] {func.__name__}")
-
-    return wrapper
-
-
-def retry(attempts=3):
-    if isinstance(attempts, bool) or not isinstance(attempts, int):
-        raise TypeError("attempts must be an integer")
-
-    if attempts < 1:
-        raise ValueError("attempts must be at least 1")
-
-    def decorator(func):
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            for attempt in range(1, attempts + 1):
-                try:
-                    return func(*args, **kwargs)
-                except TimeoutError:
-                    if attempt == attempts:
-                        raise
-
-        return wrapper
-
-    return decorator
-
-
-class TestConfig:
-    def __init__(self, timeout):
-        self.timeout = timeout
-
-    @property
-    def timeout(self):
-        return self._timeout
-
-    @timeout.setter
-    def timeout(self, value):
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise TypeError("Timeout must be a number")
-
-        if value <= 0:
-            raise ValueError("Timeout must be positive")
-
-        self._timeout = value
-
-
-@log_execution
-def decorated_function():
-    return "decorated result"
-
-
-def test_decorated_function_returns_value():
-    assert decorated_function() == "decorated result"
-
-
-def test_original_function_name_is_preserved():
-    assert decorated_function.__name__ == "decorated_function"
-
-
-def test_exceptions_are_not_swallowed():
-    @log_execution
-    def failing_test():
-        raise TimeoutError("temporary failure")
-
-    with pytest.raises(TimeoutError, match="temporary failure"):
-        failing_test()
-```
-
-## 27. Conceptual assessment
-
-Explain these concepts in your own words:
-
-1.  How does a decorator work internally?
-2.  What is the difference between a nested function and a closure?
-3.  Why do decorators use `*args` and `**kwargs`?
-4.  Why is `functools.wraps` important for test reporting?
-5.  Give one suitable and one unsuitable use case for retry decorators.
-6.  How can `@property` improve an automation framework?
-
-### Completed answers
-
-1.  **Decorator:** A decorator receives the original callable, defines a
-    wrapper that adds behavior, and returns the wrapper. Calling the
-    decorated name invokes the wrapper, which forwards arguments to the
-    original callable and returns or modifies the result.
-
-2.  **Nested function versus closure:** A nested function is defined inside
-    another function. It becomes a closure when it retains access to variables
-    from the enclosing scope after the outer function has returned.
-
-3.  **Using `*args` and `**kwargs`:** They let a wrapper accept and forward
-    arbitrary positional and keyword arguments, so the decorator works with
-    functions that have different signatures.
-
-4.  **Using `functools.wraps`:** It copies metadata such as the original
-    function name and docstring onto the wrapper. Test reports and logs can
-    then identify the real test function rather than `wrapper`.
-
-5.  **Retry use cases:** Suitable: retry a temporary API `TimeoutError`.
-    Unsuitable: retry assertion failures or permanent input-validation errors,
-    because those indicate real test or application defects.
-
-6.  **Using `@property`:** It provides attribute-like access while centralizing
-    validation and computed logic. This can prevent invalid framework settings,
-    such as a timeout that is not positive.
-
-------------------------------------------------------------------------
-
-## 28. Lesson 2 quick revision sheet
-
-  Concept                Key point
-  ---------------------- ----------------------------------------------------
-  Function               Reusable block of code
-  First-class function   Can be assigned, passed, returned, stored
-  `*args`                Positional arguments collected into tuple
-  `**kwargs`             Keyword arguments collected into dictionary
-  Nested function        Function inside another function
-  Closure                Inner function retains enclosing-scope values
-  Decorator              Adds behavior to another callable
-  Wrapper                Function that surrounds the original function call
-  `@` syntax             Applies a decorator
-  `@wraps`               Preserves original function metadata
-  `@property`            Method accessed like an attribute
-  Setter                 Controls and validates assignment
-  Retry decorator        Repeats selected transient failures
-
-------------------------------------------------------------------------
-
-# Lesson 2 Completion Criteria
-
-You are ready for Lesson 3 when you can:
-
--   [x] Explain `*args` and `**kwargs`.
--   [x] Explain closures with a working example.
--   [x] Implement a decorator from scratch.
--   [x] Explain `functools.wraps`.
--   [x] Implement a retry decorator.
--   [x] Create a validated property.
--   [x] Score at least 6/8 in the knowledge check.
--   [x] Complete at least 4 of the 5 coding tasks.
-
-**Lesson completion rule:** Do not move to Lesson 3 until you can
-implement and explain a decorator, a closure, and a validated property
-independently.
-
-**Recommended next step:** Complete the quiz and coding assessment.
-Share your answers or code for evaluation like an SDET technical
-interview before moving to Lesson 3: Generators and Iterators.
+## Quick revision sheet
+
+| Concept | Key point |
+|---|---|
+| Function | Reusable block of code |
+| First-class function | Can be assigned, passed, returned, stored |
+| `*args` | Positional arguments collected into tuple |
+| `**kwargs` | Keyword arguments collected into dictionary |
+| Nested function | Function inside another function |
+| Closure | Inner function retains enclosing-scope values |
+| Decorator | Adds behavior to another callable |
+| Wrapper | Function that surrounds the original function call |
+| `@` syntax | Applies a decorator |
+| `@wraps` | Preserves original function metadata |
+| `@property` | Method accessed like an attribute |
+| Setter | Controls and validates assignment |
+| Retry decorator | Repeats selected transient failures |
+
+[Open the assignment and quiz](Practice.md#lesson-2)
+
+[Previous](1_Python_OOP_for_SDET.md) · [Day 1 guide](README.md) · [Practice](Practice.md#lesson-2) · [Next](3_Python_Iterators_and_Generators_for_SDET.md)
